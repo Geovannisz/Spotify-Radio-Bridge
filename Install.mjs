@@ -6,16 +6,21 @@ import { spawnSync } from 'node:child_process';
 import { inflateSync } from 'node:zlib';
 import { prepareWkttLogo } from './tools/prepare-wktt-logo.mjs';
 import { reencodeChunk } from './tools/reencode-chunk.mjs';
+import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.6.0';
+const version = '1.7.0';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
-const helpers = ['SpotifySpatialAudio.exe', 'SpotifyRadioMetadata.exe'];
+const asiPlugin = 'zSpotifyRadioTrial.asi';
+const pluginNames = [plugin, asiPlugin, legacyPlugin];
+const hostExecutables = ['jaxe.exe', 'larp.exe', 'vodka.exe'];
+const helpers = ['SpotifySpatialAudio.exe', 'SpotifyRadioMetadata.exe', 'RadioControlPanel.exe'];
 const viceHook = 'ViceHook.dll';
 // ViceHook 0.3.2, bin/ViceHook.dll from the official release archive.
 const viceHookSha256 = 'a3baf57ebe495979ee49126096110a0f1bd1db4a056108f329834700ab0981c3';
-const files = [plugin, ...helpers, 'SpotifyRadio.ini'];
+const configFile = 'SpotifyRadio.ini';
+const musicFolders = ['User Music', 'Music Sources'];
 const logs = ['SpotifyRadioDesktop.log', 'SpotifySpatialAudio.log'];
 const resources = [
     ['data.rpf', 'e5af629ef458bb7be55cae3dc890c69613c8028060ac765d54a4ccd73991640c'],
@@ -45,6 +50,51 @@ async function bundledViceHook(mods, modsSource) {
     return source;
 }
 
+function runnerPlugin(root) {
+    if (isVodka(root) || ['jaxe.exe', 'bin/jaxe.exe'].some(name => exists(path.join(root, name)))) return plugin;
+    const parent = path.dirname(root);
+    const runtime = path.basename(root).toLowerCase() === 'runtime' &&
+        (exists(path.join(root, 'bin', 'xinput1_4.dll')) || exists(path.join(parent, 'Nerr.exe')) ||
+            path.basename(parent).toLowerCase().startsWith('nerr'));
+    return runtime ? asiPlugin : plugin;
+}
+
+function isVodka(root) {
+    return ['vodka.exe', 'bin/vodka.exe'].some(name => exists(path.join(root, name)));
+}
+
+function readVodkaSettings(root) {
+    if (!isVodka(root)) return null;
+    const roaming = process.env.APPDATA ? path.join(process.env.APPDATA, 'app.skuza.vodka') : null;
+    const candidates = [root, roaming].filter(Boolean);
+    for (const directory of candidates) {
+        const file = path.join(directory, 'launcher-config.json');
+        if (!exists(file)) continue;
+        try {
+            const settings = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+            const executable = settings.paths?.larpExe;
+            if (directory !== root && (typeof executable !== 'string' || !exists(executable) ||
+                fs.realpathSync(path.dirname(executable)).toLowerCase() !== root.toLowerCase())) continue;
+            return settings;
+        } catch { /* Setup can still use an explicitly selected directory. */ }
+    }
+    return null;
+}
+
+function vodkaGameDir(root) {
+    const game = readVodkaSettings(root)?.paths?.gameDir;
+    return typeof game === 'string' && game && exists(path.join(game, 'data.rpf')) ? fs.realpathSync(game) : null;
+}
+
+async function chooseLoader(mods, modsSource, target) {
+    if (target === plugin) return bundledViceHook(mods, modsSource);
+    assert(exists(path.join(mods, viceHook)),
+        'Enable the runner’s ViceHook/ASI loader first. Setup will use its mods directory without replacing the loader.');
+    return null;
+}
+
+function payloadName(name) { return name === asiPlugin ? plugin : name; }
+
 function powershellPath() {
     if (process.env.SystemRoot) {
         const full = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -53,13 +103,46 @@ function powershellPath() {
     return 'powershell.exe';
 }
 
+async function prepareVise(directory) {
+    const release = '0.4.0';
+    const asset = 'VISE-Runner-Bundle-' + release + '-windows-x64.zip';
+    const expected = '63ff34f61f2b126630fc43480197d867b86408a5a78d6c2753c1d1d8a7e20e6e';
+    const url = 'https://github.com/letilav0/VISE/releases/download/v' + release + '/' + asset;
+    const response = await fetch(url, {signal: AbortSignal.timeout(60000)});
+    assert(response.ok, 'Could not download the official VISE Windows bundle (HTTP ' + response.status + ').');
+    const parts = [];
+    let size = 0;
+    for await (const part of response.body) {
+        size += part.length;
+        assert(size <= 4385860, 'The VISE download exceeded its published size.');
+        parts.push(part);
+    }
+    const bytes = Buffer.concat(parts);
+    assert(createHash('sha256').update(bytes).digest('hex') === expected, 'The VISE download failed SHA-256 verification.');
+    const output = fs.mkdtempSync(path.join(fs.realpathSync(directory), 'VISE-' + release + '-'));
+    const archive = path.join(output, asset);
+    const extracted = path.join(output, 'Runner Bundle');
+    fs.writeFileSync(archive, bytes, {flag: 'wx'});
+    const psString = value => "'" + value.replaceAll("'", "''") + "'";
+    const script = '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath ' + psString(archive) +
+        ' -DestinationPath ' + psString(extracted);
+    const result = spawnSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64')], {windowsHide: true});
+    assert(result.status === 0, 'Could not extract the verified VISE bundle. ZIP saved at ' + archive);
+    const installer = fs.readdirSync(extracted, {recursive: true})
+        .find(name => path.basename(name).toLowerCase() === 'install-vise.cmd');
+    assert(installer, 'Install-VISE.cmd is missing from the extracted bundle.');
+    console.log('Official VISE installer verified and extracted. Open this file when ready:');
+    console.log(path.join(extracted, installer));
+}
+
 function requireStopped() {
     if (process.platform !== 'win32') throw new Error('This package requires Windows.');
     const list = spawnSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command',
         '(Get-Process -ErrorAction Stop).ProcessName'], {encoding: 'utf8', windowsHide: true});
     assert(list.status === 0, 'Unable to check running programs.');
     const active = list.stdout.split(/\r?\n/).map(name => name.trim()).filter(name =>
-        /^(?:jaxe(?!SpotifyRadioSetup$)|larp(?!gpufixer$)\S*|game_scarlett\S*|SpotifySpatialAudio|SpotifyRadioMetadata)$/i.test(name));
+        /^(?:jaxe(?!SpotifyRadioSetup$)|larp(?!gpufixer$)\S*|vodka|game_scarlett\S*|SpotifySpatialAudio|SpotifyRadioMetadata|RadioControlPanel)$/i.test(name));
     assert(!active.length, 'Setup stopped before making changes. Close Jaxe/LARP and wait for the Spotify Radio helpers to exit. ' +
         'Keep Spotify desktop open for the audio command. Running: ' + [...new Set(active)].join(', ') + '.');
 }
@@ -96,8 +179,9 @@ function radioSettings(mods, section = 'Radio', key = 'Source') {
     const body = text.slice(start, end);
     const entry = new RegExp('^[\\t ]*' + key + '[\\t ]*=[\\t ]*([^\\r\\n]*)', 'im').exec(body);
     const value = entry?.[1].trim().replace(/^"(.*)"$|^'(.*)'$/, '$1$2');
-    return {file, text, encoding, bom, header, start, end, body, entry,
-        value: value?.toLowerCase(), source: value?.toLowerCase() === 'local' ? 'Local' : 'Spotify'};
+    const normalized = value?.toLowerCase();
+    const source = ['Local', 'YouTube', 'Plex'].find(name => name.toLowerCase() === normalized) ?? 'Spotify';
+    return {file, text, encoding, bom, header, start, end, body, entry, value: normalized, source};
 }
 
 function saveRadioSetting(mods, section, key, value) {
@@ -138,6 +222,10 @@ function ensureJaxeModsEnabled(root) {
 
 function resolveGameDir(root, gameArg) {
     if (gameArg && gameArg.trim()) return fs.realpathSync(gameArg.trim());
+    if (isVodka(root)) {
+        const fromVodka = vodkaGameDir(root);
+        if (fromVodka) return fromVodka;
+    }
     if (process.env.JAXE_GAME_DIR && exists(path.join(process.env.JAXE_GAME_DIR, 'data.rpf'))) {
         return fs.realpathSync(process.env.JAXE_GAME_DIR);
     }
@@ -190,7 +278,7 @@ function checkOtherModFolders(root, mods) {
     const primary = exists(mods) ? fs.realpathSync(mods).toLowerCase() : path.resolve(mods).toLowerCase();
     for (const folder of folders) {
         if (!exists(folder) || fs.realpathSync(folder).toLowerCase() === primary) continue;
-        assert([legacyPlugin, plugin].every(name => !exists(path.join(folder, name))),
+        assert(pluginNames.every(name => !exists(path.join(folder, name))),
             'Another mods folder contains Spotify Radio. Remove that duplicate separately: ' + folder);
     }
 }
@@ -206,13 +294,15 @@ function installationLayout(argument) {
     const selected = fs.realpathSync(argument);
     const baseName = path.basename(selected).toLowerCase();
     let root = selected;
-    if (baseName === 'bin' && (exists(path.join(selected, 'jaxe.exe')) || exists(path.join(selected, 'larp.exe')))) {
+    if (baseName === 'bin' && hostExecutables.some(name => exists(path.join(selected, name)))) {
         root = path.dirname(selected);
     } else if (baseName === 'mods') {
         const parent = path.dirname(selected);
         if (path.basename(parent).toLowerCase() === 'bin') root = path.dirname(parent);
         else root = parent;
     }
+    if (!hostExecutables.some(name => exists(path.join(root, name)) || exists(path.join(root, 'bin', name))) &&
+        exists(path.join(root, 'runtime', 'bin', 'larp.exe'))) root = path.join(root, 'runtime');
     const bin = path.join(root, 'bin');
     const locations = [root, bin].map(folder => ({
         journal: path.join(folder, 'SpotifyRadio-install.json'),
@@ -232,13 +322,14 @@ function installationLayout(argument) {
         }
         return {root, ...location};
     }
-    const hasBinHost = exists(path.join(bin, 'jaxe.exe')) || exists(path.join(bin, 'larp.exe'));
+    const hasBinHost = hostExecutables.some(name => exists(path.join(bin, name)));
     const eligible = hasBinHost ? locations : locations.slice(0, 1);
     const chosen = eligible.find(location => exists(path.join(location.mods, 'ViceHook.dll'))) ?? locations[0];
     return {root, mods: jaxeBinaryMods(root) ?? chosen.mods, journal: locations[0].journal};
 }
 
 function resourceTargets(game, manifest) {
+    if (manifest?.runtimeOnly === true) return [];
     return resources.map(([name, original]) => {
         const gameFile = path.join(game, name);
         return {name, original, gameFile, patched: manifest?.patched?.[name],
@@ -270,26 +361,26 @@ async function update(root, mods, journal, modsSource, gameArg) {
         'Restore the pending Spotify audio route before updating.');
     const manifest = JSON.parse(fs.readFileSync(journal, 'utf8'));
     const game = fs.realpathSync(manifest.game);
-    if (gameArg || readJaxeIni(root).GameDir) {
+    if (gameArg || readJaxeIni(root).GameDir || (isVodka(root) && vodkaGameDir(root))) {
         assert(resolveGameDir(root, gameArg).toLowerCase() === game.toLowerCase(),
             'The launcher uses a different game folder. Uninstall from this installation before installing for the new game folder.');
     }
-    const oldPlugin = manifest.mods?.[plugin] ? plugin : legacyPlugin;
-    assert(manifest.mods?.[oldPlugin], 'Installation manifest does not identify Spotify Radio.');
+    assert(pluginNames.some(name => manifest.mods?.[name]), 'Installation manifest does not identify Spotify Radio.');
+    const target = runnerPlugin(root);
     const destinationMods = jaxeBinaryMods(root) ?? mods;
     const migrating = path.resolve(destinationMods).toLowerCase() !== path.resolve(mods).toLowerCase();
-    const oldMusic = path.join(mods, 'User Music');
-    const newMusic = path.join(destinationMods, 'User Music');
-    const migrateMusic = migrating && exists(oldMusic);
-    const emptyMusicDestination = migrateMusic && exists(newMusic) &&
-        fs.lstatSync(newMusic).isDirectory() && fs.readdirSync(newMusic).length === 0;
-    assert(!migrateMusic || !exists(newMusic) || emptyMusicDestination,
-        'Both mods folders contain User Music. Merge your music and playlist before repairing.');
-    const alternatePlugin = oldPlugin === plugin ? legacyPlugin : plugin;
+    const relocate = migrating ? musicFolders.filter(name => exists(path.join(mods, name))).map(name => {
+        const from = path.join(mods, name);
+        const to = path.join(destinationMods, name);
+        const occupied = exists(to);
+        assert(!occupied || (fs.lstatSync(to).isDirectory() && fs.readdirSync(to).length === 0),
+            'Both mods directories contain ' + name + '. Merge the libraries before repairing.');
+        return {name, from, to, occupied};
+    }) : [];
     const settings = 'SpotifyRadio.ini';
     const installedSettings = path.join(mods, settings);
     const targetSettings = path.join(destinationMods, settings);
-    const outgoing = [oldPlugin, alternatePlugin, ...helpers, ...(migrating ? [settings] : [])]
+    const outgoing = [...pluginNames, ...helpers, ...(migrating ? [settings] : [])]
         .filter(name => exists(path.join(mods, name)));
     const newManifest = {
         ...manifest,
@@ -298,10 +389,10 @@ async function update(root, mods, journal, modsSource, gameArg) {
         modsFolder: path.relative(root, destinationMods).split(path.sep).join('/'),
         mods: {...manifest.mods},
     };
-    delete newManifest.mods[legacyPlugin];
-    const incoming = [plugin, ...helpers];
-    const loader = await bundledViceHook(destinationMods, modsSource);
-    for (const name of incoming) newManifest.mods[name] = await hash(path.join(modsSource, name));
+    for (const name of pluginNames) delete newManifest.mods[name];
+    const incoming = [target, ...helpers];
+    const loader = await chooseLoader(destinationMods, modsSource, target);
+    for (const name of incoming) newManifest.mods[name] = await hash(path.join(modsSource, payloadName(name)));
     if (migrating && exists(installedSettings)) {
         assert(!exists(targetSettings), 'Another SpotifyRadio.ini exists in the destination folder: ' + targetSettings);
     }
@@ -336,7 +427,7 @@ async function update(root, mods, journal, modsSource, gameArg) {
         }
         console.log('@stage:files');
         for (const name of incoming) {
-            fs.copyFileSync(name === settings ? settingsSource : path.join(modsSource, name), path.join(staging, name));
+            fs.copyFileSync(name === settings ? settingsSource : path.join(modsSource, payloadName(name)), path.join(staging, name));
         }
         if (loader) fs.copyFileSync(loader, path.join(staging, viceHook));
         fs.writeFileSync(path.join(staging, 'next.json'), JSON.stringify(newManifest, null, 2), {flag: 'wx'});
@@ -345,8 +436,10 @@ async function update(root, mods, journal, modsSource, gameArg) {
             move(item.gameFile, exists(item.backup) ? item.held : item.backup, moved);
             move(item.stage, item.gameFile, moved);
         }
-        if (emptyMusicDestination) move(newMusic, path.join(staging, 'empty-music'), moved);
-        if (migrateMusic) move(oldMusic, newMusic, moved);
+        for (const library of relocate) {
+            if (library.occupied) move(library.to, path.join(staging, 'empty-' + library.name), moved);
+            move(library.from, library.to, moved);
+        }
         for (const name of outgoing) move(path.join(mods, name), path.join(staging, name + '.old'), moved);
         for (const name of incoming) move(path.join(staging, name), path.join(destinationMods, name), moved);
         if (loader && !exists(path.join(destinationMods, viceHook))) {
@@ -364,7 +457,10 @@ async function update(root, mods, journal, modsSource, gameArg) {
         if (cleanupAllowed) {
             for (const stage of stages) if (exists(stage)) fs.unlinkSync(stage);
             for (const item of repair) if (exists(item.held)) fs.unlinkSync(item.held);
-            if (exists(path.join(staging, 'empty-music'))) fs.rmdirSync(path.join(staging, 'empty-music'));
+            for (const library of relocate) {
+                const empty = path.join(staging, 'empty-' + library.name);
+                if (exists(empty)) fs.rmdirSync(empty);
+            }
             for (const name of [...incoming, ...outgoing.map(name => name + '.old'), viceHook, 'next.json', 'previous.json']) {
                 const file = path.join(staging, name);
                 if (exists(file)) fs.unlinkSync(file);
@@ -380,11 +476,15 @@ async function main() {
     const [action, hostArg = '.', gameArg] = args;
     if (!action || ['--help', '-h', '/?'].includes(action)) {
         console.log([
-            'Spotify Radio for Jaxe ' + version,
-            'Usage: SpotifyRadio.cmd <command> "<Jaxe folder>" ["<game folder>"]',
+            'Spotify Radio Bridge ' + version,
+            'Usage: SpotifyRadio.cmd <command> "<launcher directory>" ["<game directory>"]',
             '  install, update, uninstall       Manage the mod (close Jaxe first)',
             '  status, diagnose                 Show paths or shareable diagnostics',
             '  source-local, source-spotify     Choose the radio source',
+            '  source-youtube, source-plex      Choose an imported music library at startup',
+            '  import-youtube "<launcher directory>" "<video or playlist URL>"',
+            '  import-plex "<launcher directory>" "<numeric playlist ID>"',
+            '  prepare-vise "<output directory>"  Download and verify the official VISE installer',
             '  output-direct, output-auto       Choose Spotify output behavior',
             '  shuffle-on, shuffle-off          Shuffle tracks when there is no playlist',
             '  scan-audio, audio, verify-audio   Inspect, confirm or preview spatial audio',
@@ -393,13 +493,19 @@ async function main() {
         return;
     }
     if (action === '--version') { console.log(version); return; }
+    if (action === 'prepare-vise') {
+        assert(args.length <= 2, 'Usage: SpotifyRadio.cmd prepare-vise "<output directory>"');
+        await prepareVise(hostArg);
+        return;
+    }
     assert(args.length <= 3, 'Too many arguments. Run SpotifyRadio.cmd --help.');
     assert(['install', 'update', 'audio', 'verify-audio', 'scan-audio', 'uninstall', 'status', 'diagnose',
-        'source-local', 'source-spotify', 'output-direct', 'output-auto', 'shuffle-on', 'shuffle-off'].includes(action),
+        'source-local', 'source-spotify', 'source-youtube', 'source-plex', 'import-youtube', 'import-plex',
+        'output-direct', 'output-auto', 'shuffle-on', 'shuffle-off'].includes(action),
         'Unknown command. Run SpotifyRadio.cmd --help.');
     const {root, mods, journal} = installationLayout(hostArg);
-    assert(['jaxe.exe', 'bin/jaxe.exe', 'larp.exe', 'bin/larp.exe'].some(name => exists(path.join(root, name))),
-        'Select the Jaxe root containing jaxe.exe or bin\\jaxe.exe.');
+    assert(hostExecutables.some(name => exists(path.join(root, name)) || exists(path.join(root, 'bin', name))),
+        'Select the Jaxe, LARP, Nerr or Vodka launcher directory.');
 
     if (action === 'status') {
         const installed = exists(journal);
@@ -419,8 +525,8 @@ async function main() {
             source: installed ? radioSettings(mods).source : 'Spotify',
             viceHook: exists(path.join(mods, 'ViceHook.dll')),
             isJaxe: exists(path.join(root, 'bin', 'jaxe.exe')) || exists(path.join(root, 'jaxe.exe')),
-            modsEnabled: !modsDisabled(ini),
-            filesPresent: files.every(name => exists(path.join(mods, name))),
+            modsEnabled: !modsDisabled(ini) && readVodkaSettings(root)?.launch?.disableNativeMods !== true,
+            filesPresent: [runnerPlugin(root), ...helpers, configFile].every(name => exists(path.join(mods, name))),
             spotifyOutput: radioSettings(mods, 'AudioRouting', 'Playback').value === 'direct' ? 'Direct' : 'Auto',
             shuffle: radioSettings(mods, 'Radio', 'Shuffle').value === '1',
         }));
@@ -440,8 +546,8 @@ async function main() {
         report.installation = {
             jaxe: /^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(launcher) ? launcher : null,
             console: ['series x', 'series s', 'profile'].includes(ini.Console?.toLowerCase()) ? ini.Console.toLowerCase() : null,
-            modsDisabled: modsDisabled(ini),
-            pluginPresent: exists(path.join(mods, plugin)) || exists(path.join(mods, legacyPlugin)),
+            modsDisabled: modsDisabled(ini) || readVodkaSettings(root)?.launch?.disableNativeMods === true,
+            pluginPresent: pluginNames.some(name => exists(path.join(mods, name))),
             helpersPresent: helpers.every(name => exists(path.join(mods, name))),
             selectedSource: radioSettings(mods).source,
             spotifyOutput: radioSettings(mods, 'AudioRouting', 'Playback').value === 'direct' ? 'Direct' : 'Auto',
@@ -462,7 +568,8 @@ async function main() {
         return;
     }
 
-    requireStopped();
+    const importing = action === 'import-youtube' || action === 'import-plex';
+    if (!importing) requireStopped();
     const lock = path.join(root, '.spotify-radio-setup-lock');
     try { fs.mkdirSync(lock); } catch (error) {
         if (error.code !== 'EEXIST') throw error;
@@ -470,6 +577,14 @@ async function main() {
     }
     try {
         const current = installationLayout(root);
+        if (importing) {
+            assert(exists(current.journal), 'Install Spotify Radio first.');
+            assert(gameArg, 'Specify a YouTube URL or Plex playlist ID. Run SpotifyRadio.cmd --help.');
+            const source = action === 'import-youtube' ? 'YouTube' : 'Plex';
+            const count = await importMusic(source, current.mods, gameArg);
+            console.log('Imported ' + count + ' track(s) into ' + source + ' Radio.');
+            return;
+        }
         if (['install', 'update', 'uninstall'].includes(action)) {
             const game = exists(current.journal) ? fs.realpathSync(JSON.parse(fs.readFileSync(current.journal, 'utf8')).game)
                 : resolveGameDir(root, gameArg);
@@ -501,6 +616,8 @@ async function change(action, root, mods, journal, gameArg, game) {
     const option = {
         'source-local': ['Radio', 'Source', 'Local'],
         'source-spotify': ['Radio', 'Source', 'Spotify'],
+        'source-youtube': ['Radio', 'Source', 'YouTube'],
+        'source-plex': ['Radio', 'Source', 'Plex'],
         'output-direct': ['AudioRouting', 'Playback', 'Direct'],
         'output-auto': ['AudioRouting', 'Playback', 'Auto'],
         'shuffle-on': ['Radio', 'Shuffle', '1'],
@@ -544,8 +661,8 @@ async function change(action, root, mods, journal, gameArg, game) {
         assert(!exists(path.join(mods, 'SpotifyAudioRouteRecovery.ini')),
             'Spotify route restoration is pending. Start Spotify and allow the mod to recover its saved route first.');
         const manifest = JSON.parse(fs.readFileSync(journal, 'utf8'));
-        const installedPlugin = manifest.mods?.[plugin] ? plugin : legacyPlugin;
-        assert(manifest.mods?.[installedPlugin], 'Installation manifest does not identify Spotify Radio.');
+        const installedPlugin = pluginNames.find(name => manifest.mods?.[name]);
+        assert(installedPlugin, 'Installation manifest does not identify Spotify Radio.');
         const installedFiles = [installedPlugin, ...helpers, 'SpotifyRadio.ini'];
         const targets = resourceTargets(game, manifest);
         const restore = [];
@@ -584,7 +701,8 @@ async function change(action, root, mods, journal, gameArg, game) {
         }
         for (const name of fs.readdirSync(held)) fs.unlinkSync(path.join(held, name));
         fs.rmdirSync(held);
-        console.log('Uninstalled. Both original game resources were restored and verified.');
+        console.log(manifest.runtimeOnly ? 'Removed the radio from the launcher mods directory.'
+            : 'Uninstalled. Both original game resources were restored and verified.');
         return;
     }
 
@@ -592,17 +710,23 @@ async function change(action, root, mods, journal, gameArg, game) {
     assert(!exists(journal), 'Spotify Radio is already installed here. Use update instead.');
     checkOtherModFolders(root, mods);
     const modsSource = resolveModsSource();
-    const loader = await bundledViceHook(mods, modsSource);
-    const targets = resourceTargets(game);
+    const target = runnerPlugin(root);
+    const files = [target, ...helpers, configFile];
+    const loader = await chooseLoader(mods, modsSource, target);
+    const manifest = {version, game, modsFolder: path.relative(root, mods).split(path.sep).join('/'), patched: {}, mods: {}};
+    if (isVodka(root)) {
+        assert(exists(path.join(game, 'data.rpf')), 'Select a game directory that contains data.rpf.');
+        manifest.runtimeOnly = true;
+    }
+    const targets = resourceTargets(game, manifest);
     for (const item of targets) {
         requireClearResourceTransaction(item);
         assert(await resourceState(item) === 'stock', 'Unsupported or modified game resource: ' + item.name);
         assert(!exists(item.backup), 'An existing Spotify Radio backup needs recovery: ' + item.name);
     }
-    for (const name of [legacyPlugin, plugin, ...helpers, 'SpotifyAudioRouteRecovery.ini']) {
+    for (const name of [...pluginNames, ...helpers, 'SpotifyAudioRouteRecovery.ini']) {
         assert(!exists(path.join(mods, name)), 'Unmanaged Spotify Radio file found: ' + name);
     }
-    const manifest = {version, game, modsFolder: path.relative(root, mods).split(path.sep).join('/'), patched: {}, mods: {}};
     const moved = [], installed = [];
     try {
         console.log('@stage:resources');
@@ -610,7 +734,7 @@ async function change(action, root, mods, journal, gameArg, game) {
         for (const item of targets) {
             manifest.patched[item.name] = await hash(item.gameFile + '.spotify-radio-stage');
         }
-        for (const name of files) manifest.mods[name] = await hash(path.join(modsSource, name));
+        for (const name of files) manifest.mods[name] = await hash(path.join(modsSource, payloadName(name)));
         requireStopped();
         fs.mkdirSync(mods, {recursive: true});
         for (const item of targets) {
@@ -620,7 +744,7 @@ async function change(action, root, mods, journal, gameArg, game) {
         for (const name of files) {
             const destination = path.join(mods, name);
             if (name === 'SpotifyRadio.ini' && exists(destination)) continue;
-            fs.copyFileSync(path.join(modsSource, name), destination, fs.constants.COPYFILE_EXCL);
+            fs.copyFileSync(path.join(modsSource, payloadName(name)), destination, fs.constants.COPYFILE_EXCL);
             installed.push(destination);
         }
         const loaderPath = path.join(mods, viceHook);
@@ -640,7 +764,7 @@ async function change(action, root, mods, journal, gameArg, game) {
             if (exists(stage)) fs.unlinkSync(stage);
         }
     }
-    console.log('Installed. Open Jaxe and tune to Spotify Radio.');
+    console.log('Installed. Start the game and tune to Spotify Radio in the WKTT slot.');
 }
 
 function move(from, to, transaction) {

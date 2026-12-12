@@ -2,9 +2,12 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <shobjidl.h>
+#include <propkey.h>
 #include <xaudio2.h>
 #include <wrl/client.h>
 #include <array>
+#include <climits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -13,10 +16,14 @@
 #include <sstream>
 #include <vector>
 #include "../radio-trial/DesktopBridgeLayout.h"
+#include "../radio-trial/PlaybackControls.h"
+#include "../radio-trial/RadioSource.h"
 #include "SpatialBridge.h"
 #include "SpatialProcessor.h"
+#include "ReplayGain.h"
 
 #pragma comment(lib, "mfuuid.lib")
+#pragma comment(lib, "shell32.lib")
 
 namespace local_music {
 namespace fs = std::filesystem;
@@ -108,7 +115,8 @@ std::vector<fs::path> scanFolder(const fs::path& folder) {
         if (!fs::is_regular_file(entry->symlink_status(fileError)) || fileError) continue;
         const auto extension = entry->path().extension();
         if (!_wcsicmp(extension.c_str(), L".mp3") || !_wcsicmp(extension.c_str(), L".wav") ||
-            !_wcsicmp(extension.c_str(), L".m4a") || !_wcsicmp(extension.c_str(), L".flac"))
+            !_wcsicmp(extension.c_str(), L".m4a") || !_wcsicmp(extension.c_str(), L".mp4") ||
+            !_wcsicmp(extension.c_str(), L".flac"))
             tracks.push_back(entry->path());
     }
     std::sort(tracks.begin(), tracks.end());
@@ -158,14 +166,37 @@ public:
         position = 0;
         samples.clear();
         ended = false;
+        skipUntil = 0;
+        durationMs = positionMs = 0;
+        PROPVARIANT duration{};
+        if (reader && SUCCEEDED(reader->GetPresentationAttribute(
+            static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &duration)) &&
+            duration.vt == VT_UI8 && duration.uhVal.QuadPart <= LLONG_MAX)
+            durationMs = static_cast<LONG64>(duration.uhVal.QuadPart / 10000);
+        PropVariantClear(&duration);
         return static_cast<bool>(reader);
+    }
+
+    bool seek(LONG64 targetMs) {
+        if (!reader || durationMs <= 0) return false;
+        PROPVARIANT target{};
+        target.vt = VT_I8;
+        target.hVal.QuadPart = std::clamp(targetMs, 0LL, durationMs - 1) * 10000;
+        if (FAILED(reader->SetCurrentPosition(GUID_NULL, target))) return false;
+        positionMs = target.hVal.QuadPart / 10000;
+        skipUntil = target.hVal.QuadPart;
+        samples.clear();
+        position = 0;
+        ended = false;
+        return true;
     }
 
     bool next() {
         for (unsigned attempt = 0; !ended && attempt < 64; ++attempt) {
             DWORD flags = 0;
+            LONGLONG timestamp = 0;
             ComPtr<IMFSample> sample;
-            if (FAILED(reader->ReadSample(audioStream, 0, nullptr, &flags, nullptr, &sample)) ||
+            if (FAILED(reader->ReadSample(audioStream, 0, nullptr, &flags, &timestamp, &sample)) ||
                 (flags & MF_SOURCE_READERF_ERROR) ||
                 ((flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) && !MediaFoundation::isPcm(*reader.Get())))
                 return false;
@@ -186,8 +217,15 @@ public:
             const bool valid = bytes && length == actual;
             if (valid) std::memcpy(samples.data(), bytes, length);
             buffer->Unlock();
-            position = 0;
-            return valid;
+            if (!valid) return false;
+            const auto frames = length / pcmFormat.nBlockAlign;
+            const auto span = frames * 10000000LL / pcmFormat.nSamplesPerSec;
+            const auto skip = std::clamp(skipUntil - (std::max)(0LL, timestamp), 0LL, span);
+            if (skip > 0 && skip == span) continue;
+            position = static_cast<size_t>(skip * pcmFormat.nSamplesPerSec / 10000000LL) * 2;
+            positionMs = ((std::max)(0LL, timestamp) + skip) / 10000;
+            skipUntil = 0;
+            return true;
         }
         return false;
     }
@@ -195,11 +233,32 @@ public:
     ComPtr<IMFSourceReader> reader;
     std::vector<short> samples;
     size_t position = 0;
+    LONG64 durationMs = 0, positionMs = 0;
 private:
+    LONG64 skipUntil = 0;
     bool ended = false;
 };
 
-void publishTitle(DWORD pid, std::wstring title) {
+void publishTitle(DWORD pid, const fs::path& file) {
+    std::wstring title = file.stem().wstring(), artist;
+    ComPtr<IPropertyStore> properties;
+    if (SUCCEEDED(SHGetPropertyStoreFromParsingName(file.c_str(), nullptr, GPS_BESTEFFORT,
+                                                    IID_PPV_ARGS(&properties)))) {
+        const auto readTag = [&](REFPROPERTYKEY key) {
+            PROPVARIANT value{};
+            std::wstring result;
+            if (SUCCEEDED(properties->GetValue(key, &value))) {
+                if (value.vt == VT_LPWSTR && value.pwszVal) result = value.pwszVal;
+                if (value.vt == (VT_VECTOR | VT_LPWSTR) && value.calpwstr.cElems && value.calpwstr.pElems[0])
+                    result = value.calpwstr.pElems[0];
+            }
+            PropVariantClear(&value);
+            return result;
+        };
+        auto tag = readTag(PKEY_Title);
+        if (!tag.empty()) title = std::move(tag);
+        artist = readTag(PKEY_Music_Artist);
+    }
     wchar_t name[70]{};
     swprintf_s(name, L"Local\\LarpSpotifyRadio-%lu", pid);
     const HANDLE mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, name);
@@ -208,22 +267,23 @@ void publishTitle(DWORD pid, std::wstring title) {
     CloseHandle(mapping);
     if (!bridge) return;
     if (bridge->magic == desktopBridgeMagic) {
-        for (auto& ch : title)
-            if (ch < 32 || ch == 127 || ch == L'~') ch = L' ';
-        char utf8[textCapacity]{};
-        int size = 0;
-        while (!title.empty()) {
-            size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, title.data(),
-                static_cast<int>(title.size()), utf8, static_cast<int>(textCapacity - 1), nullptr, nullptr);
-            if (size > 0) break;
-            title.pop_back();
-        }
+        const auto writeText = [](std::wstring& text, char (&field)[textCapacity]) {
+            if (text.size() >= textCapacity) text.resize(textCapacity - 1);
+            for (auto& ch : text)
+                if (ch < 32 || ch == 127 || ch == L'~') ch = L' ';
+            int size = 0;
+            while (!text.empty()) {
+                size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+                    static_cast<int>(text.size()), field, static_cast<int>(textCapacity - 1), nullptr, nullptr);
+                if (size > 0) break;
+                text.pop_back();
+            }
+            field[size] = '\0';
+            return static_cast<uint32_t>(size);
+        };
         InterlockedIncrement(&bridge->sequence);
-        std::memcpy(bridge->title, utf8, size);
-        bridge->title[size] = '\0';
-        bridge->titleSize = static_cast<uint32_t>(size);
-        bridge->artist[0] = '\0';
-        bridge->artistSize = 0;
+        bridge->titleSize = writeText(title, bridge->title);
+        bridge->artistSize = writeText(artist, bridge->artist);
         InterlockedIncrement(&bridge->sequence);
     }
     UnmapViewOfFile(bridge);
@@ -233,23 +293,31 @@ struct VoiceCloser {
     void operator()(IXAudio2Voice* voice) const { if (voice) voice->DestroyVoice(); }
 };
 
-int play(DWORD pid, HANDLE game, SpatialBridge& spatial, const std::wstring& directory) {
-    const auto folder = fs::path(directory) / L"User Music";
+int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std::wstring& directory, RadioSource selected) {
+    const auto root = fs::path(directory);
+    const auto folder = selected == RadioSource::YouTube ? root / L"Music Sources" / L"YouTube" :
+                        selected == RadioSource::Plex ? root / L"Music Sources" / L"Plex" : root / L"User Music";
+    std::error_code createError;
+    fs::create_directories(folder, createError);
     auto library = scanFolder(folder);
-    if (library.empty()) {
-        std::printf("Local Radio: put MP3, WAV, M4A or FLAC files in User Music and restart Jaxe.\n");
-        return 0;
+    const bool imported = selected != RadioSource::Local;
+    if (library.empty() && !imported) {
+        std::printf("Local Radio: put MP3, WAV, MP4, M4A or FLAC files in User Music.\n");
     }
     auto tracks = readPlaylist(folder, library);
-    bool usePlaylist = !tracks.empty();
+    bool usePlaylist = imported || !tracks.empty();
     const auto settings = directory + L"SpotifyRadio.ini";
-    const bool shuffle = GetPrivateProfileIntW(L"Radio", L"Shuffle", 0, settings.c_str()) != 0;
+    PlaybackMapping commands(pid, false);
+    auto* controls = commands.get();
+    bool shuffle = controls ? readControl(controls->shuffle) != 0
+                            : GetPrivateProfileIntW(L"Radio", L"Shuffle", 0, settings.c_str()) != 0;
     std::mt19937 random(static_cast<std::mt19937::result_type>(GetTickCount64()) ^ pid);
+    auto playlist = tracks;
     const auto useLibrary = [&] {
-        tracks = std::move(library);
-        if (shuffle) std::shuffle(tracks.begin(), tracks.end(), random);
+        tracks = usePlaylist ? playlist : library;
+        if (shuffle && (imported || !usePlaylist)) std::shuffle(tracks.begin(), tracks.end(), random);
     };
-    if (!usePlaylist) useLibrary();
+    useLibrary();
     MediaFoundation media;
     if (!media.start()) {
         std::printf("Local Radio: Windows Media Foundation could not start.\n");
@@ -270,40 +338,111 @@ int play(DWORD pid, HANDLE game, SpatialBridge& spatial, const std::wstring& dir
     }
 
     std::printf("Local Radio ready: %zu file(s), %s.\n", tracks.size(),
-                usePlaylist ? "playlist order" : shuffle ? "shuffle" : "filename order");
+                shuffle && (imported || !usePlaylist) ? "shuffle" : usePlaylist ? "playlist order" : "filename order");
     InterlockedExchange(&spatial.transport, static_cast<LONG>(SpotifyTransport::Spatial));
     spotify_radio::SpatialProcessor processor(spotify_radio::SpatialSettings::load());
     size_t next = 0, submitted = 0, emptyTracks = 0;
     bool running = false, trackStarted = false;
+    float trackGain = 0;
+    const bool useReplayGain = GetPrivateProfileIntW(L"Radio", L"ReplayGain", 1, settings.c_str()) != 0;
     Track track;
-    while (WaitForSingleObject(game, 5) == WAIT_TIMEOUT) {
-        const auto gain = currentSpatial(spatial);
+    fs::path playing;
+    LONG nextKey = 0, previousKey = 0, forwardKey = 0, backwardKey = 0, seekSerial = 0;
+    auto scanAt = GetTickCount64() + 2000;
+    auto clockNext = GetTickCount64();
+    bool clockRunning = false;
+    const auto discardQueue = [&] {
+        status = source->Stop();
+        if (SUCCEEDED(status)) status = source->FlushSourceBuffers();
+        running = false;
+    };
+    while (waitPlayback(game, stop, 5) == WAIT_TIMEOUT) {
+        const auto now = GetTickCount64();
+        const bool shuffleChanged = controls && shuffle != (readControl(controls->shuffle) != 0);
+        if (now >= scanAt || shuffleChanged) {
+            scanAt = now + 2000;
+            auto scanned = scanFolder(folder);
+            auto order = readPlaylist(folder, scanned);
+            if (shuffleChanged || scanned != library || order != playlist) {
+                if (controls) shuffle = readControl(controls->shuffle) != 0;
+                library = std::move(scanned);
+                playlist = std::move(order);
+                usePlaylist = imported || !playlist.empty();
+                useLibrary();
+                const auto current = std::find(tracks.begin(), tracks.end(), playing);
+                next = current == tracks.end() ? 0 : (static_cast<size_t>(current - tracks.begin()) + 1) % tracks.size();
+                emptyTracks = 0;
+                std::printf("Local Radio refreshed: %zu file(s).\n", tracks.size());
+            }
+        }
+        auto gain = currentSpatial(spatial);
+        const bool receiving = gain.left > 0 || gain.right > 0;
+        if (controls) {
+            if (tracks.size() && (readControl(controls->next) != nextKey || readControl(controls->previous) != previousKey)) {
+                const bool goBack = readControl(controls->previous) != previousKey;
+                nextKey = readControl(controls->next);
+                previousKey = readControl(controls->previous);
+                const auto current = std::find(tracks.begin(), tracks.end(), playing);
+                if (goBack && current != tracks.end())
+                    next = (static_cast<size_t>(current - tracks.begin()) + tracks.size() - 1) % tracks.size();
+                track.reader.Reset();
+                emptyTracks = 0;
+                discardQueue();
+            }
+            const auto advance = readControl(controls->forward), rewind = readControl(controls->backward);
+            const auto seek = readControl(controls->seekSerial);
+            if (track.reader && seek != seekSerial) {
+                if (track.seek(InterlockedCompareExchange64(&controls->seekMs, 0, 0))) discardQueue();
+            } else if (track.reader && (advance != forwardKey || rewind != backwardKey)) {
+                if (track.seek(track.positionMs + (advance != forwardKey ? 10000 : -10000))) discardQueue();
+            }
+            seekSerial = seek;
+            forwardKey = advance;
+            backwardKey = rewind;
+            const auto volume = std::clamp(readControl(controls->volume), 0L, 100L) / 100.0f;
+            gain.left *= volume;
+            gain.right *= volume;
+            InterlockedExchange64(&controls->positionMs, track.reader ? track.positionMs : 0);
+            InterlockedExchange64(&controls->durationMs, track.reader ? track.durationMs : 0);
+        }
+        if (FAILED(status)) break;
         const LONG mode = InterlockedCompareExchange(&spatial.mode, 0, 0);
-        const bool audible = (gain.left > 0 || gain.right > 0) && !(mode & receiverOffMode) &&
-                             InterlockedCompareExchange(&spatial.pauseStatus, 0, 0) != 2;
+        const LONG pause = InterlockedCompareExchange(&spatial.pauseStatus, 0, 0);
+        const bool manualPause = controls && readControl(controls->paused);
+        const bool audible = receiving && !manualPause && !(mode & receiverOffMode) && pause != 2;
+        const bool clockOnly = !audible && controls && readControl(controls->radioClock) && !manualPause && pause == 1;
+        if (clockOnly && !clockRunning && running) discardQueue();
+        if (clockRunning != clockOnly) clockNext = now;
+        clockRunning = clockOnly;
         if (audible != running) {
             status = audible ? source->Start() : source->Stop();
             if (FAILED(status)) break;
             running = audible;
         }
-        if (!audible) continue;
+        if (!audible && (!clockOnly || now < clockNext)) continue;
         XAUDIO2_VOICE_STATE voice{};
         source->GetState(&voice, XAUDIO2_VOICE_NOSAMPLESPLAYED);
         if (voice.BuffersQueued >= 2) continue;
 
         if (!track.reader || (track.position == track.samples.size() && !track.next())) {
+            if (tracks.empty()) { track.reader.Reset(); continue; }
             if (track.reader && !trackStarted) ++emptyTracks;
             if (emptyTracks >= tracks.size()) {
                 if (!usePlaylist) {
                     std::printf("Local Radio: none of the music files could be played.\n");
-                    return 5;
+                    track.reader.Reset();
+                    if (waitPlayback(game, stop, 500) != WAIT_TIMEOUT) break;
+                    emptyTracks = 0;
+                    continue;
                 }
                 std::printf("Local Radio: playlist could not play. Using the entire music library.\n");
                 useLibrary();
                 usePlaylist = false;
                 emptyTracks = next = 0;
             }
-            if (!track.open(media, tracks[next])) ++emptyTracks;
+            playing = tracks[next];
+            if (!track.open(media, playing)) ++emptyTracks;
+            trackGain = track.reader && useReplayGain ? replay_gain::read(playing) : 0;
             trackStarted = false;
             next = (next + 1) % tracks.size();
             continue;
@@ -311,8 +450,19 @@ int play(DWORD pid, HANDLE game, SpatialBridge& spatial, const std::wstring& dir
 
         auto& pcm = buffers[submitted % buffers.size()];
         const auto count = (std::min)(pcm.size(), track.samples.size() - track.position);
+        if (clockOnly) {
+            track.position += count;
+            if (now - clockNext > 200) clockNext = now;
+            clockNext += (std::max)(1ull, count * 1000ull / (2 * pcmFormat.nSamplesPerSec));
+            if (!trackStarted) {
+                publishTitle(pid, playing);
+                trackStarted = true;
+                emptyTracks = 0;
+            }
+            continue;
+        }
         if (!processor.render(track.samples.data() + track.position, pcm.data(),
-                              static_cast<unsigned>(count / 2), gain, mode)) pcm.fill(0);
+                              static_cast<unsigned>(count / 2), gain, mode, nullptr, trackGain)) pcm.fill(0);
         XAUDIO2_BUFFER buffer{};
         buffer.AudioBytes = static_cast<UINT32>(count * sizeof(short));
         buffer.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
@@ -322,7 +472,7 @@ int play(DWORD pid, HANDLE game, SpatialBridge& spatial, const std::wstring& dir
         ++submitted;
         if (!trackStarted) {
             const size_t current = next ? next - 1 : tracks.size() - 1;
-            publishTitle(pid, tracks[current].stem().wstring());
+            publishTitle(pid, playing);
             std::printf("Local Radio: playing track %zu.\n", current + 1);
             trackStarted = true;
             emptyTracks = 0;

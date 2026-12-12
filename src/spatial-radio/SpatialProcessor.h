@@ -18,12 +18,24 @@ struct SignalLevel {
     float rms() const { return samples ? static_cast<float>(std::sqrt(energy / samples)) : 0; }
 };
 
+struct Leveling {
+    float minimumSignal = minimumSignalRms;
+    float minimumGain = 0.55f;
+    float maximumGain = 96.0f;
+    float quietResponse = 4.0f;
+};
+
+inline constexpr Leveling spotifyLeveling{3.0f / 32768.0f, 0.10f, 512.0f, 0.60f};
+
 class SpatialProcessor {
 public:
-    explicit SpatialProcessor(SpatialSettings config) : settings(config),
+    explicit SpatialProcessor(SpatialSettings config, float gainDb = 0.0f, Leveling limits = {}) : settings(config),
+        leveling(limits),
+        sourceGain(std::pow(10.0f, gainDb / 20.0f)),
         lowPass(1.0f - std::exp(-6.2831853f * settings.cutoff / 44100.0f)) {}
 
-    bool render(const short* input, short* output, unsigned frames, StereoGain gain, LONG mode, SignalLevel* level = nullptr) {
+    bool render(const short* input, short* output, unsigned frames, StereoGain gain, LONG mode, SignalLevel* level = nullptr,
+                float trackGain = 0.0f) {
         if (!frames) return false;
         const float volume = ((mode & 1) ? settings.interior : settings.exterior) * settings.radioVolume;
         const float duck = (mode & 4) ? settings.cinematic : ((mode & 2) ? settings.dialogue : 1.0f);
@@ -45,15 +57,15 @@ public:
         if (level) *level = {peak, energy, 2 * frames};
         const float seconds = frames / 44100.0f;
         const float blockPower = static_cast<float>(energy / (2 * frames));
-        float norm = 1.0f;
-        if (settings.targetRms > 0 && blockPower >= minimumSignalRms * minimumSignalRms) {
+        float norm = trackGain > 0 ? trackGain : 1.0f;
+        if (trackGain <= 0 && settings.targetRms > 0 && blockPower >= leveling.minimumSignal * leveling.minimumSignal) {
             if (power <= 0) power = blockPower;
-            const float response = blockPower > power ? 0.15f : 4.0f;
+            const float response = blockPower > power ? 0.15f : leveling.quietResponse;
             power += (1.0f - std::exp(-seconds / response)) * (blockPower - power);
             // Bound attenuation as well as boost. The peak limiter below still applies to each block.
-            constexpr float maxBoost = 96.0f;
-            norm = std::clamp(settings.targetRms / std::sqrt(power), 0.55f, maxBoost);
+            norm = std::clamp(settings.targetRms / std::sqrt(power), leveling.minimumGain, leveling.maximumGain);
         }
+        norm *= sourceGain;
         const float blend = 1.0f - std::exp(-seconds * 1000.0f / settings.fadeMs);
         const StereoGain next{previous.left + (gain.left - previous.left) * blend,
                               previous.right + (gain.right - previous.right) * blend};
@@ -85,7 +97,8 @@ private:
     static short pcm(float value) { return static_cast<short>(std::clamp(value, -0.98f, 0.98f) * 32767); }
     static bool quiet(StereoGain gain) { return gain.left < 0.0001f && gain.right < 0.0001f; }
     SpatialSettings settings;
-    float lowPass, filtered = 0, power = 0, cabin = 0;
+    Leveling leveling;
+    float sourceGain, lowPass, filtered = 0, power = 0, cabin = 0;
     StereoGain previous{};
 };
 }

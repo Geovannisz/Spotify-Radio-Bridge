@@ -6,24 +6,24 @@ cd /d "%~dp0"
 if /i "%~1"=="--cli" goto :cli
 
 :: 1. If the standalone GUI installer is next to this .bat or in installer\dist, launch it!
-if exist "%~dp0JaxeSpotifyRadioSetup.exe" (
-    start "" "%~dp0JaxeSpotifyRadioSetup.exe"
+if exist "%~dp0SpotifyRadioBridgeSetup.exe" (
+    start "" "%~dp0SpotifyRadioBridgeSetup.exe"
     exit /b 0
 )
-if exist "%~dp0installer\dist\JaxeSpotifyRadioSetup.exe" (
-    start "" "%~dp0installer\dist\JaxeSpotifyRadioSetup.exe"
+if exist "%~dp0installer\dist\SpotifyRadioBridgeSetup.exe" (
+    start "" "%~dp0installer\dist\SpotifyRadioBridgeSetup.exe"
     exit /b 0
 )
 
 :cli
 echo ============================================================
-echo   Jaxe Spotify Radio - Instalador Universal (CLI)
+echo   Spotify Radio Bridge - Installer (CLI)
 echo ============================================================
 echo.
 
 where node >nul 2>nul
 if errorlevel 1 (
-    echo [ERRO] Node.js nao encontrado e JaxeSpotifyRadioSetup.exe nao esta presente.
+    echo [ERRO] Node.js nao encontrado e SpotifyRadioBridgeSetup.exe nao esta presente.
     echo Baixe o pacote completo (ZIP de Release) ou instale o Node.js.
     pause
     exit /b 1

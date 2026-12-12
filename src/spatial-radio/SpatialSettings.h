@@ -10,13 +10,16 @@ namespace spotify_radio {
 struct SpatialSettings {
     float interior = 0.65f, exterior = 0.55f, range = 35.0f, cutoff = 2300.0f;
     float radioVolume = 1.0f, dialogue = 0.48f, cinematic = 0.35f;
-    float targetRms = 0.126f, fadeMs = 170.0f;
+    float targetRms = 0.126f, fadeMs = 170.0f, spotifyGainDb = 0.0f;
+    float spotifyTargetRms = 0.20f;
 
     static SpatialSettings load(HMODULE module = nullptr) {
-        SpatialSettings settings;
         const auto directory = moduleDirectory(module);
-        if (directory.empty()) return settings;
-        const auto file = directory + L"SpotifyRadio.ini";
+        return directory.empty() ? SpatialSettings{} : fromFile(directory + L"SpotifyRadio.ini");
+    }
+
+    static SpatialSettings fromFile(const std::wstring& file) {
+        SpatialSettings settings;
         const auto value = [&](const wchar_t* key, float fallback, float min, float max) {
             wchar_t raw[64]{};
             GetPrivateProfileStringW(L"Spatial", key, L"", raw, 64, file.c_str());
@@ -34,7 +37,9 @@ struct SpatialSettings {
         settings.dialogue = value(L"DialogueVolume", settings.dialogue, 0, 1);
         settings.cinematic = value(L"CinematicVolume", settings.cinematic, 0, 1);
         settings.targetRms = value(L"TargetRms", settings.targetRms, 0, 0.25f);
+        settings.spotifyTargetRms = value(L"SpotifyTargetRms", settings.spotifyTargetRms, 0, 0.65f);
         settings.fadeMs = value(L"TransitionMs", settings.fadeMs, 30, 1500);
+        settings.spotifyGainDb = value(L"SpotifyGainDb", settings.spotifyGainDb, -12, 12);
         return settings;
     }
 };

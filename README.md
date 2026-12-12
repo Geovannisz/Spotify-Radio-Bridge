@@ -1,146 +1,181 @@
-# Spotify Radio for Jaxe
+# Spotify Radio Bridge
 
-Spotify Radio adds Spotify Desktop playback or your own music files to the WKTT slot in Jaxe. In Spotify mode, tuning to the station opens Spotify and resumes its current queue. Once installed, the mod starts with Jaxe.
+Play Spotify Desktop, your own music files, or imported YouTube and Plex playlists through the WKTT radio slot on supported Windows launchers. Use the same station in a vehicle, on a supported personal receiver, or on a portable radio you pick up or find in the world.
 
-**[Download v1.6.0](https://github.com/Geovannisz/Jaxe-SpotifyRadio/releases/tag/v1.6.0)** · [Command Prompt setup](#install-from-command-prompt) · [Troubleshooting](#troubleshooting)
+**[Download v1.7.0](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.7.0)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
 
-The v1.6.0 release includes a Windows setup app and a Command Prompt ZIP. Both install the same radio and preserve your existing settings and music.
-
-## Requirements
-
-- Windows 11 x64, Jaxe with **System > Mods** enabled and a compatible game image. The radio integration targets the Xbox Series 1.0.2.1 image identified as build `1794606036`. The launcher version and the game image version are separate. The installer verifies the two game resources it edits using SHA-256. The plugin verifies runtime signatures before registering the station. Choose **Series X** while isolating an issue and include your chosen profile when reporting it.
-- The installer reuses a Jaxe-compatible `ViceHook.dll` in the active mods folder. If it is missing, setup provides the verified ViceHook 0.3.2 script loader. The package includes the radio mod, Node.js runtime and third-party notices.
-- For Spotify mode, sign in to Spotify Desktop with a track or playlist in its queue. Select **This computer** as the playback device. Set Windows' output for Spotify to **Default** or your regular headphones or speakers for direct playback.
-- One playback output is sufficient for Local Radio and direct Spotify playback. Spatial Spotify playback uses an additional silent output, such as an unmonitored VB-CABLE. Virtual audio drivers are installed separately.
-
-The installer opens in English. Its language menu also offers Spanish, Brazilian Portuguese, French, German, Russian, Turkish, Simplified Chinese, Traditional Chinese, Korean and Japanese. The station appears as **Spotify Radio** or **Local Radio**, depending on the selected source.
-
-Jaxe 2026.12.12.2 documents a one-time manual launcher update if the previous launcher cannot replace `jaxe.ico`. Follow the upstream instructions first, then close Jaxe and repair the radio. [Jaxe release notes](https://git.gtahub.st/MrEikka/jaxe/releases/tag/v2026.12.12.2)
-
-### Jaxe, VISE and Vice Mods VI
-
-Start the game from **Jaxe** for this release. It loads the radio and ViceHook through **System > Mods**. Jaxe's **Mod menu** setting controls VISE, which can be left off for Spotify Radio. Keep only one radio replacement active when testing playback.
-
-**Vice Mods VI** is a separate mod manager with its own package format and **Play modded** launch path. The EXE and CMD ZIP here target Jaxe's native loader. The Vice Mods VI 0.3.3 release disables game launches and mod deployment, so the **Play modded** path remains unverified. [Vice Mods VI release status](https://vicemods6.com/download) · [Vice Mods VI package format](https://vicemods6.com/docs/package-format)
+| Download | Use it for |
+| --- | --- |
+| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.7.0/SpotifyRadioBridgeSetup-v1.7.0.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
+| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.7.0/SpotifyRadioBridgeCLI-v1.7.0.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
 
 ## Install or update
 
-1. Close the game and the Jaxe launcher. Wait a few seconds for the radio helpers to exit.
-2. Open **JaxeSpotifyRadioSetup-v1.6.0.exe** from the release page. Use the language menu in the upper-right corner if needed.
-3. Check the two folder fields. If detection misses a folder, click **Browse** beside that field and use the table below.
-4. Click **Install** for a new setup or **Update / Repair** for an existing one. Wait for setup to finish. Repair reinstalls missing mod files and reapplies the icon and label if a game update restored supported stock files. If setup reports an unknown resource, record the error and export **Diagnostics**.
-5. Choose **Use Spotify** or **Use Local Radio** in setup. For Spotify with your regular headphones or speakers, select **Use Spotify's normal output** and check the Spotify device in **Windows Settings > System > Sound > Volume mixer**. Assign Spotify to **Default** or to your usual device. For local files, follow [Local Radio](#local-radio).
-6. Open Jaxe, turn on **System > Mods**, and start story mode or free roam. Get into a vehicle, turn on its radio, and tune to **Spotify Radio** or **Local Radio** in the WKTT slot. Allow Spotify a few seconds to open. If the queue is empty, choose a track or playlist once in Spotify.
+1. Close the game and its launcher. Wait for the radio helpers to exit.
+2. Run **SpotifyRadioBridgeSetup-v1.7.0.exe**. Setup opens in English. Choose another language from the upper-right menu.
+3. Review the directories detected by setup. Use **Browse** if either path is missing or points to a different installation.
 
-| What setup asks for | Which directory to select |
-| --- | --- |
-| **Jaxe / LARP installation** | Your Jaxe launcher folder. Look for `jaxe.ini` and either `jaxe.exe` or a `bin` subfolder containing `jaxe.exe`. If you see `bin\jaxe.exe`, select the folder one level above `bin`. |
-| **Game Directory** | Your GTA VI data directory. Select the directory that directly contains `data.rpf`. It can be on a different drive or in a different location from the Jaxe launcher. |
+   | Setup field | Directory to select |
+   | --- | --- |
+   | **Launcher directory** | The directory that contains your launcher files. Choose the directory above `bin` if the executable is inside it. See [Compatibility](#compatibility) for the Nerr and Vodka layouts. |
+   | **Game Directory** | The directory that directly contains `data.rpf`. It can be on a separate drive from the launcher. |
 
-To test the setup, switch to another station, return to the radio, and then exit the game with Spotify still open. The custom audio should go quiet when you switch away, and Windows should give Spotify back its usual output at exit. If the game started Spotify playback, the player should be paused afterward. This Spotify path was tested in-game on Jaxe **2026.12.12.2** on Windows 11 x64.
+4. Click **Install**, or **Update / Repair** if you already use the mod. Update keeps `SpotifyRadio.ini`, **User Music**, and imported libraries. Repair also reapplies the icon and label when an update has restored the supported stock files.
+5. Choose **Use Spotify** or **Use Local Radio**. Start your launcher with mods enabled, load story mode or free roam, and tune to the station in the **WKTT** slot. In Jaxe, the setting is **System > Mods**. For the first test, use a vehicle with its radio turned on.
 
-On Jaxe installations with `bin\jaxe.exe`, setup puts the station and its loader in `bin\mods`. An update moves an existing root-folder radio installation there with its settings and **User Music** folder. Jaxe can load the radio with Kerosene turned off. If both folders already contain music, back up the two folders, combine their contents in the original managed folder and retry repair.
+Setup verifies the game resources it patches and stops if they belong to an unknown build or were changed by another tool. Use one radio replacement at a time.
 
-## Playback and exit behavior
+## Choose your music
 
-- **Spatial mode.** The mod tries to route Spotify to a verified silent output and plays the processed signal through the main output. The Spotify player can keep advancing silently while the receiver is off. The vehicle, station and game pause state determine what you hear.
-- **Direct mode.** Check **Use Spotify's normal output** in setup to force this mode, useful with headphones, Bluetooth or USB audio. Automatic mode can also use direct playback when spatial routing is unavailable. The mod pauses playback when the game is paused or the radio is inaudible and resumes it when the station can be heard. Adjust the level in Spotify or Windows' volume mixer. Position, filters and INI gain settings apply to spatial mode.
-- **On exit.** The mod restores the Spotify output assignment it changed in Windows. If Spotify Radio started a paused track, it pauses that Spotify session again. If Spotify was already playing and the mod paused it during gameplay, it resumes it. If Spotify was closed first, the audio helper can wait for it to reopen to finish route recovery.
+| Source | Setup | Playback |
+| --- | --- | --- |
+| **Spotify Radio** | Sign in to Spotify Desktop and pick a track or playlist once. Select **This computer** in Spotify. | Tuning in opens Spotify Desktop if needed and resumes the queue. |
+| **Local Radio** | Choose **Use Local Radio**, click **Open User Music folder**, and add your tracks. | MP3, WAV, FLAC and unprotected M4A or MP4 audio. Spotify is optional. |
+| **YouTube library** | Import an authorized video or playlist with the [CLI](#youtube-and-plex-libraries). | Plays imported files from disk. |
+| **Plex library** | Import a music playlist from your Plex Media Server with the [CLI](#youtube-and-plex-libraries). | Plays imported files from disk. |
 
-## Local Radio
+Press **Ctrl+Shift+O** while the game is focused to switch sources without restarting. The panel choice applies to the current game session. Setup or the CLI changes the source for future sessions.
 
-The station plays your own MP3, WAV, FLAC and unprotected AAC/M4A files through Windows Media Foundation. Spotify remains the default source.
+### Local Radio
 
-1. Close Jaxe and open `JaxeSpotifyRadioSetup.exe`. Install the mod if it is not already installed.
-2. Under **Music source**, choose **Use Local Radio**. Then select **Open User Music folder** and copy your music files directly into the folder. Enable **Shuffle Local Radio** if you want a different library order when Jaxe starts.
-3. Start Jaxe and tune to **Local Radio** in the WKTT slot. The radio wheel uses the same icon for both sources.
+Copy supported files directly into **User Music**. The station scans for changes while the game is running and can show title and artist tags when Windows exposes them. It uses the filename as a fallback.
 
-The folder is scanned when the station initializes. By default, the station loops through the supported files in filename order. To customize the selection or order, add a UTF-8 file named `playlist.m3u8` inside `User Music` and list one filename per line, including its extension. Entries are limited to music files in that folder. A playable playlist takes priority over shuffle. An empty or unusable playlist falls back to the whole library. Restart Jaxe after adding music.
+- **File order** plays supported tracks in filename order. Turn on **Shuffle** in setup or in the radio panel for a shuffled library.
+- **Playlist order** uses a valid UTF-8 `playlist.m3u8` in **User Music**. A valid custom playlist takes priority over shuffle. Each line names a track in the same directory, with its extension.
 
-Example `playlist.m3u8` for a folder containing these two files.
+  ```text
+  #EXTM3U
+  Night Drive.flac
+  Sunday Morning.mp3
+  ```
 
-```text
-#EXTM3U
-Night Drive.flac
-Sunday Morning.mp3
+  In Notepad, save the file as **All files** with **UTF-8** encoding to keep the `.m3u8` extension.
+
+- **ReplayGain** uses track-level tags in supported MP3 and FLAC files. Untagged files use bounded level adjustment.
+- **Radio clock** can keep a file-based station advancing silently while you listen to another station or leave its range. Pausing the game or the player stops that clock. Set `Shuffle` and `RadioClock` under `[Radio]` in [the configuration file](config/SpotifyRadio.ini) to change their startup defaults.
+
+### YouTube and Plex libraries
+
+[Open the CLI](#install-from-command-prompt) and set `RADIO_LAUNCHER_DIR` as shown there. An import can run while the game is open, accepts up to 100 tracks, and replaces the library for that source after it finishes. Choose **YouTube library** or **Plex library** in the radio panel when the import is ready.
+
+**YouTube.** Put [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) and [FFmpeg](https://ffmpeg.org/download.html) on `PATH`. Use a public video or playlist you are allowed to import. You can set `SPOTIFY_RADIO_YTDLP` or `SPOTIFY_RADIO_FFMPEG` to the full path of either executable.
+
+```bat
+SpotifyRadio.cmd import-youtube "%RADIO_LAUNCHER_DIR%" "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
-In Notepad, use **Save as**, set **Save as type** to **All files**, and set **Encoding** to **UTF-8** to keep the filename as `playlist.m3u8`.
+**Plex.** Use the origin of your Plex Media Server, a private token, and the numeric ID of a music playlist. FFmpeg is required if an imported track needs conversion. The command sends the token in a request header to the configured server. [Finding your Plex token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)
 
-Tracks resume from the current position after pausing the game, turning off the radio, or leaving audible range. The radio displays the filename without its extension as the track title. Local Radio uses Windows Media Foundation and the default playback output. Spotify Desktop and a silent audio device are optional for installations that use only local files.
+```bat
+set "SPOTIFY_RADIO_PLEX_URL=http://127.0.0.1:32400"
+set "SPOTIFY_RADIO_PLEX_TOKEN=YOUR_PRIVATE_TOKEN"
+SpotifyRadio.cmd import-plex "%RADIO_LAUNCHER_DIR%" "12345"
+set "SPOTIFY_RADIO_PLEX_TOKEN="
+```
 
-To return to Spotify, close Jaxe and choose **Use Spotify** in the installer. The selection is saved in `SpotifyRadio.ini` beside `User Music` (in `bin\mods` with the current Jaxe launcher).
+Run the import again to refresh the library. With the game and launcher closed, run `source-youtube` or `source-plex` with the launcher directory to make that library the startup source.
 
-## Optional spatial audio setup
+## Playback controls
 
-1. Close Jaxe and play a track locally in Spotify Desktop.
-2. In the installer, select **Use Spotify** as the source and clear **Use Spotify's normal output** if it is checked. Select **Set up audio** to see the available outputs. Use **Open volume mixer** to assign Spotify alone to a separate output you cannot hear.
-3. Choose **Confirm and test** to play a short sample through the main output. **Test again** uses the existing assignment. The preview checks Windows capture and playback. Tuning to the station in a vehicle checks game integration.
+**Ctrl+Shift+O** opens the radio panel. It has a source picker, title and artist, play/pause, previous and next track, a seek slider with elapsed and total time, volume, shuffle, and the radio clock. It opens in English and offers the same 11 languages as setup. Spotify Desktop controls depend on what the media session exposes for the current track.
 
-## Troubleshooting
-
-| Symptom | Check |
+| Shortcut while the station plays | Action |
 | --- | --- |
-| Spotify opens but stays paused | Sign in, choose a track or playlist once, select **This computer**, and tune back to the station. |
-| Music plays outside the station | Make sure the alternate output is silent and the cable's recording side is not monitored. In direct mode, use **Diagnostics** to report any pause or resume mismatch. |
-| Spotify stays on a cable after Jaxe closes | Set the output in Spotify itself to **System default**, then check the Spotify entry in the Windows volume mixer. |
-| Spotify plays but the radio is very quiet | Raise the Spotify volume. In spatial mode, `RadioVolume` controls radio level and `TargetRms=0` disables gain levelling. Restart Jaxe after editing the INI. |
-| The preview plays but the game is silent | Check the active mods folder, game compatibility, receiver power and station selection. |
-| Spotify Radio appears in the wheel but you hear silence | Select **This computer** in Spotify, queue a track, and use **Use Spotify's normal output** in setup. In the Windows volume mixer, check that Spotify is audible on your usual device. |
-| The station is missing after a Jaxe update | Close Jaxe and run **Update / Repair**. Turn on **System > Mods** and remove `JAXE_NO_MODS=1` from Advanced switches if present. Use a vehicle in story or free roam. |
-| WKTT still plays its own audio or another radio takes over | Test with one radio replacement enabled. Jaxe's **Get Custom Radio** installs a separate VISE add-on. Report both add-ons and their versions if they conflict. |
-| Some local tracks are skipped | Check whether Windows can open them. Use unprotected files. Windows N editions may require the optional Media Feature Pack for Local Radio. |
-| The configured game directory changed | Close Jaxe, uninstall from the previous managed installation, then install again using the new game directory. Keep a copy of your playlist and tracks when moving between directories. |
+| Ctrl+Shift+Space | Play or pause |
+| Ctrl+Shift+Left / Right | Previous or next track |
+| Ctrl+Shift+Page Down / Page Up | Seek back or forward 10 seconds |
+| Ctrl+Shift+Down / Up | Adjust the mod's output level |
+| Ctrl+Shift+I | Show the current track and position |
+| Ctrl+Shift+J | Toggle shuffle for file-based sources |
+| Ctrl+Shift+K | Toggle the file-based radio clock |
 
-**Diagnostics** saves a JSON report with the launcher version when available, mod loading and station registration status, the game resource checks and audio counters. It omits personal paths, track names and device names. Generate it after reproducing the issue. Include the Jaxe build, console profile, radio source and actions immediately before the issue, such as turning the radio off or changing station.
+### XInput controller shortcuts
 
-## Uninstall
+With the game closed, open `SpotifyRadio.ini` in the active mods directory, shown by setup or `SpotifyRadio.cmd status`. Set `Enabled=1` under `[Controller]`. On an older install, copy the section from [the default configuration](config/SpotifyRadio.ini).
 
-Close Jaxe, wait for the helpers and choose **Uninstall**. The installer verifies and restores the two backed-up game resources and leaves **User Music** in place. Revert any output assignment you made manually in Windows. If a game resource belongs to an unknown build or was changed by another tool, setup stops and identifies the file.
+Hold **LB + RB**, then press **A** for play/pause, **D-pad left/right** to change tracks, **D-pad up/down** to change volume, **X** for track info, or **Y** for shuffle. Change each action or modifier in the INI using `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `START`, or `BACK`. Choose two distinct modifiers and use `OFF` to disable an action. `Slot` selects XInput pad `0`–`3`. The game also receives those presses.
+
+## Receivers and audio
+
+- **Vehicles.** Use the stock radio controls. When you get out, a car whose radio is still powered can keep playing nearby.
+- **Personal receivers.** A supported on-foot player receiver can use the custom station.
+- **Portable and scenario radios.** Tune a radio in your hands or approach an existing radio while on foot. Discovery works within about five metres. Once detected, the mod uses the receiver's power, tuning, volume, and position. You can keep hearing it from farther away according to the configured listening range.
+- **Audio modes.** File-based sources play through the default Windows output with the mod's spatial mix. For Spotify, choose direct playback for one audio output or set up spatial playback for distance, stereo position, and automatic level matching.
+
+| Spotify mode | Setup and behavior |
+| --- | --- |
+| **Direct** | In setup, select **Use Spotify's normal output**. In the Windows volume mixer, route Spotify to **Default** or your usual device. Use the Spotify or Windows volume control. |
+| **Spatial** | Uses a verified silent secondary output and plays the processed signal on the main output. The mod adjusts loudness toward the level of an original station while respecting the receiver and panel volume. Spotify needs to supply an audible signal above mute. |
+
+### Optional spatial audio setup
+
+1. Close the game and launcher, then play a track in Spotify Desktop on **This computer**.
+2. In setup, choose **Use Spotify**, clear **Use Spotify's normal output**, and select **Set up audio**. Use **Open volume mixer** to route Spotify alone to an alternate output you cannot hear, such as an unmonitored virtual cable. Virtual audio drivers are installed separately.
+3. Click **Confirm and test** to play a short sample through your main output. Start the game and try switching between the custom and stock stations on the same receiver.
+
+`SpotifyTargetRms` enables spatial Spotify's automatic levelling. `SpotifyGainDb` provides an optional trim of −12 to +12 dB. Settings live under `[Spatial]` and take effect at the next start. Spotify's own volume setting stays under your control.
+
+When the game closes or you change source, the helper restores any Windows output assignment it changed. If the radio resumed a paused Spotify session, it returns that session to pause. If Spotify was playing and the game paused it, playback can resume. If Spotify is closed first, the helper can wait for it to reopen to finish route recovery.
+
+## Compatibility
+
+| Environment | Verification |
+| --- | --- |
+| **Jaxe on Windows 11 x64** | In-game tests on Jaxe **2026.12.12.2** covered Spotify playback, portable scenario radios, receiver volume, station switching, and level matching. The mod targets the Xbox Series **1.0.2.1** game image, build `1794606036`. |
+| **VODKA 0.7.0** | Native loading and Spotify playback on an indoor portable radio were verified in-game on Windows 11 x64. Setup provides ViceHook when needed. |
+| **Nerr** | Install, repair, and uninstall were tested against the runner directory layout. Live gameplay remains unverified. Setup uses the runner's existing ViceHook-compatible ASI bootstrap. |
+| **VISE** | Optional. Jaxe handles its copy through **System > Mod menu**. The CLI can download, verify, and extract the [official VISE Windows installer](https://github.com/letilav0/VISE/releases/tag/v0.4.0) with `SpotifyRadio.cmd prepare-vise "."`. Spotify Radio Bridge uses ViceHook for the station. |
+| **Vice Mods VI** | The supported install paths are the launcher directories above. The [Vice Mods VI 0.3.3 release](https://vicemods6.com/download) has game launching and deployment disabled. |
+
+For **VODKA**, select the directory containing `vodka.exe` and enable **Native mods** on the launcher's **Mods** page. Setup can read the game directory from VODKA's launcher settings and writes the mod only to the launcher's `mods` directory. This lets VODKA share game data with another launcher. The wheel can show the original WKTT artwork when the game archives are stock. [VODKA native mods](https://github.com/skuza-oss/vodka#mods)
+
+For **Nerr**, select the directory containing `runtime\bin\larp.exe` and enable its [ASI bootstrap](https://kerosene.gg/docs/) first. On Jaxe, setup reuses a compatible ViceHook already present or supplies the bundled loader.
 
 ## Install from Command Prompt
 
-1. Close Jaxe. Extract the whole `JaxeSpotifyRadioCLI-v1.6.0.zip` to a folder you can write to.
-2. Open that folder in Explorer. Type `cmd` in its address bar and press Enter.
-3. In Explorer, open your **Jaxe launcher folder** using the table above. Click Explorer's address bar and copy the full folder path. In Command Prompt, replace `PASTE_YOUR_JAXE_LAUNCHER_FOLDER_HERE` below with that path. Keep the quotes around the entire assignment. The ZIP includes the command runtime.
+Extract the **entire** CLI ZIP. Open the extracted directory in Explorer, type `cmd` in the address bar, and press Enter. Copy your launcher directory path from Explorer and substitute it in the first line below. Keep the quotes.
 
 ```bat
-set "JAXE_LAUNCHER_FOLDER=PASTE_YOUR_JAXE_LAUNCHER_FOLDER_HERE"
+set "RADIO_LAUNCHER_DIR=PASTE_YOUR_LAUNCHER_DIRECTORY_HERE"
 SpotifyRadio.cmd --help
-SpotifyRadio.cmd status "%JAXE_LAUNCHER_FOLDER%"
+SpotifyRadio.cmd status "%RADIO_LAUNCHER_DIR%"
+SpotifyRadio.cmd install "%RADIO_LAUNCHER_DIR%"
 ```
 
-For a new installation, run `SpotifyRadio.cmd install "%JAXE_LAUNCHER_FOLDER%"`. To update or repair an existing installation, run `SpotifyRadio.cmd update "%JAXE_LAUNCHER_FOLDER%"`.
+Use `update` on an existing installation. If setup cannot locate the game resources, pass the directory that directly contains `data.rpf` as the second path, for example `SpotifyRadio.cmd install "%RADIO_LAUNCHER_DIR%" "D:\Your GTA VI Data Directory"`.
 
-If setup cannot find the game data on a new installation, copy the full path of the **GTA VI data folder** from Explorer. Replace `PASTE_YOUR_GTA_VI_DATA_FOLDER_HERE` below and rerun the install command with both folders.
+`status` prints the exact `mods` path. Keep the whole ZIP together. With the game and launcher closed, use the commands below from the same prompt.
 
-```bat
-set "GTA_VI_DATA_FOLDER=PASTE_YOUR_GTA_VI_DATA_FOLDER_HERE"
-SpotifyRadio.cmd install "%JAXE_LAUNCHER_FOLDER%" "%GTA_VI_DATA_FOLDER%"
-```
-
-Keep Jaxe closed while changing the source or output. Use the same Command Prompt window for the commands below. If you open a new window, set `JAXE_LAUNCHER_FOLDER` again.
-
-| What to do | Command |
+| Action | Command |
 | --- | --- |
-| Select Local Radio | `SpotifyRadio.cmd source-local "%JAXE_LAUNCHER_FOLDER%"` |
-| Enable shuffle without a playlist | `SpotifyRadio.cmd shuffle-on "%JAXE_LAUNCHER_FOLDER%"` |
-| Return to filename order without a playlist | `SpotifyRadio.cmd shuffle-off "%JAXE_LAUNCHER_FOLDER%"` |
-| Switch back to Spotify | `SpotifyRadio.cmd source-spotify "%JAXE_LAUNCHER_FOLDER%"` |
-| Use Spotify's normal output | `SpotifyRadio.cmd output-direct "%JAXE_LAUNCHER_FOLDER%"` |
-| Return to automatic output selection | `SpotifyRadio.cmd output-auto "%JAXE_LAUNCHER_FOLDER%"` |
-| Export diagnostics | `SpotifyRadio.cmd diagnose "%JAXE_LAUNCHER_FOLDER%" > radio-diagnostics.json` |
-| Uninstall | `SpotifyRadio.cmd uninstall "%JAXE_LAUNCHER_FOLDER%"` |
+| Choose a startup source | `SpotifyRadio.cmd source-local "%RADIO_LAUNCHER_DIR%"` (also `source-spotify`, `source-youtube`, and `source-plex`) |
+| Set Spotify output | `SpotifyRadio.cmd output-auto "%RADIO_LAUNCHER_DIR%"` (or `output-direct`) |
+| Export a diagnostics report | `SpotifyRadio.cmd diagnose "%RADIO_LAUNCHER_DIR%" > radio-diagnostics.json` |
+| Uninstall | `SpotifyRadio.cmd uninstall "%RADIO_LAUNCHER_DIR%"` |
 
-The `status` command shows the active `mods` path. Open its **User Music** subfolder to add tracks, creating it first if necessary. Once installation is complete, start the game normally from Jaxe.
+## Troubleshooting
 
-To check your downloads in PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath .\JaxeSpotifyRadioSetup-v1.6.0.exe` or point the command at the CLI ZIP. Compare the result with `SHA256SUMS-v1.6.0.txt` on the release page.
+| Symptom | What to check |
+| --- | --- |
+| The station is missing after a Jaxe update | Close Jaxe and run **Update / Repair**. Check **System > Mods**, make sure Advanced switches do not contain `JAXE_NO_MODS=1`, and try the **Series X** profile. |
+| Spotify opens but stays paused | Sign in, queue a track or playlist, select **This computer**, and tune in again. |
+| The wheel shows Spotify Radio but the receiver is silent | Turn on the receiver and raise its volume. For a scenario radio, approach within five metres first. In direct mode, check Spotify's output assignment in the Windows volume mixer. |
+| Spotify stays assigned to a virtual cable after exit | If you made a manual assignment, set Spotify's output to **System default** and check the Windows mixer. If the mod still shows recovery pending, allow Spotify Desktop to reopen. |
+| A music file is skipped | Try opening the file in Windows. Use an unprotected file. Windows N editions can require the Media Feature Pack for file playback. |
+| Another station replacement takes over | Test with one replacement active. Jaxe's **Get Custom Radio** installs a separate VISE add-on. |
+| Setup rejects a patched or unknown game resource | Use **Diagnostics** and include the setup error. If moving to a different game directory, uninstall the old managed installation before reinstalling. |
+
+Use **Diagnostics** after reproducing a problem. Include your launcher version, console profile, source, receiver type, and steps. The generated report omits personal paths, track names, and device names.
+
+## Uninstall
+
+Close the game, wait for the helpers, and choose **Uninstall**. Setup keeps your music libraries. Installations that patched game resources restore the verified backups. Runtime-only VODKA installs remove the radio from that launcher. Revert any manual audio output assignment in Windows if needed.
 
 ## Build from source
 
-Use Visual Studio 2022 Build Tools with Desktop C++ x64, the Windows SDK with `Windows.winmd`, .NET Framework 4.x and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`.
+Install Visual Studio 2022 Build Tools with Desktop C++ x64, a Windows SDK with `Windows.winmd`, .NET Framework 4.x, and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`. The build checks the desktop bridge, playback panel, audio DSP and installer languages. [Installer verification](installer/README.md) exercises installation against disposable copies of the game resources.
 
-The build checks the desktop bridge, audio DSP and installer language catalog. [Installer verification](installer/README.md) covers disposable copies of the supported game resources.
+The release includes `SHA256SUMS-v1.7.0.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.7.0.exe` in PowerShell, or point the command at the CLI ZIP.
 
 ## Credits and license
 

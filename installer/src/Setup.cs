@@ -15,11 +15,11 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyProduct("Spotify Radio Installer")]
-[assembly: AssemblyTitle("Spotify Radio Installer")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
-[assembly: AssemblyInformationalVersion("1.6.0")]
+[assembly: AssemblyProduct("Spotify Radio Bridge Installer")]
+[assembly: AssemblyTitle("Spotify Radio Bridge Installer")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyInformationalVersion("1.7.0")]
 
 sealed class Engine : IDisposable
 {
@@ -27,8 +27,9 @@ sealed class Engine : IDisposable
         "node.exe", "NODE-LICENSE.txt", "ViceHook-LICENSE", "ViceHook-NOTICE.md", "engine/Install.mjs", "engine/LICENSE", "engine/README.txt",
         "engine/audio-check.exe", "engine/audio-setup.mjs",
         "engine/assets/SpotifyRadio.rgb", "engine/mods/SpotifyRadio.ini",
-        "engine/mods/SpotifyRadioMetadata.exe", "engine/mods/SpotifySpatialAudio.exe",
-        "engine/mods/zSpotifyRadioTrial.dll", "engine/mods/ViceHook.dll", "engine/tools/prepare-wktt-logo.mjs", "engine/tools/reencode-chunk.mjs"
+        "engine/mods/SpotifyRadioMetadata.exe", "engine/mods/SpotifySpatialAudio.exe", "engine/mods/RadioControlPanel.exe",
+        "engine/mods/zSpotifyRadioTrial.dll", "engine/mods/ViceHook.dll", "engine/tools/prepare-wktt-logo.mjs",
+        "engine/tools/reencode-chunk.mjs", "engine/tools/import-music.mjs"
     };
     string directory;
 
@@ -180,7 +181,7 @@ sealed class Setup : Form
 
     public Setup()
     {
-        Text = "Jaxe Spotify Radio Setup";
+        Text = "Spotify Radio Bridge Setup";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(840, 768);
@@ -269,7 +270,7 @@ sealed class Setup : Form
         var header = Table(2);
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
-        var title = Caption(new Label(), "Spotify Radio", 30, Foreground);
+        var title = Caption(new Label(), "Spotify Radio Bridge", 30, Foreground);
         title.Font = new Font("Segoe UI Semibold", 30);
         header.Controls.Add(title, 0, 0);
         language.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -389,10 +390,10 @@ sealed class Setup : Form
 
     void Translate()
     {
-        subtitle.Text = T("Jaxe Edition  ·  v1.6.0");
-        rootLabel.Text = T("Jaxe / LARP installation");
+        subtitle.Text = String.Format(T("Windows  ·  v{0}"), Application.ProductVersion);
+        rootLabel.Text = T("Launcher directory");
         root.AccessibleName = rootLabel.Text;
-        gameLabel.Text = T("Game folder  ·  auto-detected from jaxe.ini");
+        gameLabel.Text = T("Game directory");
         game.AccessibleName = gameLabel.Text;
         browse.Text = browseGame.Text = T("Browse…");
         detect.Text = T("Detect");
@@ -437,7 +438,7 @@ sealed class Setup : Form
         directOutput.Checked = forcedDirect;
         shuffleMusic.Checked = layout != null && layout.shuffle;
         sourceTitle.Text = layout != null && layout.installed
-            ? String.Format(T("Music source: {0}"), local ? "Local Radio" : "Spotify")
+            ? String.Format(T("Music source: {0}"), local ? "Local Radio" : layout.source ?? "Spotify")
             : T("Music source");
         setupAudio.Enabled = ready && !local && !forcedDirect;
         confirm.Enabled = verify.Enabled = openMusic.Enabled && !local && !forcedDirect;
@@ -502,12 +503,16 @@ sealed class Setup : Form
         var folder = new DirectoryInfo(input);
         if (Same(folder.Name, "mods") && folder.Parent != null) folder = folder.Parent;
         if (Same(folder.Name, "bin") && folder.Parent != null &&
-            (File.Exists(Path.Combine(folder.FullName, "jaxe.exe")) || File.Exists(Path.Combine(folder.FullName, "larp.exe"))))
+            HasHost(folder.FullName))
             folder = folder.Parent;
-        return File.Exists(Path.Combine(folder.FullName, "jaxe.exe")) ||
-               File.Exists(Path.Combine(folder.FullName, "bin", "jaxe.exe")) ||
-               File.Exists(Path.Combine(folder.FullName, "larp.exe")) ||
-               File.Exists(Path.Combine(folder.FullName, "bin", "larp.exe")) ? folder.FullName : null;
+        if (HasHost(folder.FullName) || HasHost(Path.Combine(folder.FullName, "bin"))) return folder.FullName;
+        var runtime = Path.Combine(folder.FullName, "runtime");
+        return File.Exists(Path.Combine(runtime, "bin", "larp.exe")) ? runtime : null;
+    }
+
+    static bool HasHost(string directory)
+    {
+        return new[]{"jaxe.exe", "larp.exe", "vodka.exe"}.Any(name => File.Exists(Path.Combine(directory, name)));
     }
 
     static void ReadRegisteredRoots(List<string> candidates)
@@ -532,7 +537,7 @@ sealed class Setup : Form
     static string[] FindInstallations()
     {
         var candidates = new List<string>();
-        foreach (var procName in new[]{"jaxe", "larp"})
+        foreach (var procName in new[]{"jaxe", "larp", "vodka", "vodka-launcher"})
             foreach (var process in Process.GetProcessesByName(procName))
                 using (process) {
                     try { candidates.Add(Path.GetDirectoryName(process.MainModule.FileName)); }
@@ -562,6 +567,7 @@ sealed class Setup : Form
                 candidates.AddRange(Directory.EnumerateDirectories(place, "Jaxe*").Take(40));
                 candidates.AddRange(Directory.EnumerateDirectories(place, "jaxe*").Take(40));
                 candidates.AddRange(Directory.EnumerateDirectories(place, "Larp*").Take(40));
+                candidates.AddRange(Directory.EnumerateDirectories(place, "Vodka*").Take(40));
             }
             catch (IOException) {} catch (UnauthorizedAccessException) {}
         return candidates.Select(FindRoot).Where(value => value != null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

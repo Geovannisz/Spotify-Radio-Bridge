@@ -1,24 +1,22 @@
-SPOTIFY RADIO FOR JAXE | 1.6.0
+SPOTIFY RADIO BRIDGE | 1.7.0
 
 1. Close Jaxe and wait for the radio helpers to exit.
-2. Run JaxeSpotifyRadioSetup.exe. Select the Jaxe root and choose Install or
-   Update / Repair. The installer starts in English. Use the language menu
-   to change it.
-3. Start Jaxe, enter a vehicle and select Spotify Radio. The station opens
-   Spotify Desktop if it is closed and resumes its queue when available.
-   Sign in to Spotify and pick a track or playlist once if it has no queue.
+2. Run SpotifyRadioBridgeSetup-v1.7.0.exe. Select the launcher directory
+   and the directory containing data.rpf if setup asks for it. Choose
+   Install or Update / Repair. Setup starts in English.
+3. Start Jaxe with System > Mods enabled. Turn on a receiver and tune to
+   the custom station in the WKTT slot.
 
-In Spotify, select This computer for playback. Choose Use Spotify's
-normal output in setup for direct playback on your usual audio device.
-Spatial mode uses a secondary silent output. Use Set up audio to check it.
+Spotify Radio opens Spotify Desktop and resumes its queue. Sign in, select
+This computer, and pick a track once if your queue is empty. Use direct
+playback with one output, or set up a silent secondary output for spatial
+playback with automatic level matching.
 
-For Local Radio, choose Use Local Radio in the installer after installing.
-Choose Open User Music folder and add MP3, WAV, FLAC or AAC/M4A files.
-Enable Shuffle Local Radio for a shuffled library without a playlist.
-Start Jaxe and tune to Local Radio. Choose Use Spotify to switch back.
+For local files, choose Use Local Radio and Open User Music folder. Add
+MP3, WAV, FLAC, or unprotected M4A or MP4 files. Open the in-game radio
+panel with Ctrl+Shift+O for playback controls and source switching.
 
-Command Prompt: extract the full CLI ZIP and run SpotifyRadio.cmd --help.
-See the README in the ZIP for installation examples and troubleshooting.
+For YouTube and Plex library imports, extract the entire CLI ZIP and run
+SpotifyRadio.cmd --help. The full guide covers setup and troubleshooting.
 
-For troubleshooting or to read the source:
-https://github.com/Geovannisz/Jaxe-SpotifyRadio
+https://github.com/Geovannisz/Spotify-Radio-Bridge#readme

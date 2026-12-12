@@ -43,7 +43,7 @@ void refreshTrack(uintptr_t context, LONG sequence) {
         return;
     }
     const auto label = liveText(registry, count, mediaIndex.load(std::memory_order_relaxed), mediaTitle);
-    if (!label || !rawEquals(label, stationLabel, true)) {
+    if (!label || !isCustomRadioLabel(label)) {
         traceUi(UiEvent::LayoutLabel, sequence, label ? "layout label differs" : "layout label unresolved");
         return;
     }
@@ -63,6 +63,7 @@ void refreshTrack(uintptr_t context, LONG sequence) {
     LONG expected = sequence;
     if (receiverOff.load(std::memory_order_relaxed) ||
         !pendingSequence.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) return;
+    applyText(label, stationLabel.load(std::memory_order_relaxed));
     applyText(title, titleValue);
     applyText(artist, artistValue);
     char message[128]{};

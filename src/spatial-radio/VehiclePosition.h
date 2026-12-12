@@ -5,6 +5,7 @@ namespace vehicle_position {
 struct Entity {
     uint64_t a, b;
     explicit operator bool() const { return a || b; }
+    bool operator==(const Entity& other) const { return a == other.a && b == other.b; }
 };
 struct Vector {
     float x,y,z,padding;
@@ -65,5 +66,38 @@ public:
 
 private:
     Entity vehicle{};
+};
+
+class PortableEmitter {
+public:
+    template<class ReceiverIsTuned, class ReadCamera, class ReadVolume>
+    spotify_radio::StereoGain update(Entity carried, const Entity& player, float range, bool& heldAudible,
+                                     ReceiverIsTuned receiverIsTuned, ReadCamera readCamera, ReadVolume readVolume) {
+        if (!player) return {};
+        if (carried && receiverIsTuned(carried, heldAudible)) radio = carried;
+        if (!radio) return {};
+        if (!(call<uint32_t>(exists, radio.a, radio.b) & 0xff)) {
+            radio = {};
+            return {};
+        }
+        if (carried == radio) {
+            if (!heldAudible) return {};
+            const auto volume = readVolume(radio);
+            heldAudible = volume > 0;
+            return {volume, volume};
+        }
+        bool playing = false;
+        if (!receiverIsTuned(radio, playing) || !playing) return {};
+        const auto camera = readCamera();
+        const auto gain = spotify_radio::spatialGain(call<Vector>(coords, radio.a, radio.b, 1ull).xyz(),
+                                          call<Vector>(coords, player.a, player.b, 1ull).xyz(),
+                                          camera.position.xyz(), camera.right.xyz(), false, true, range);
+        if (gain.left <= 0 && gain.right <= 0) return {};
+        const auto volume = readVolume(radio);
+        return {gain.left * volume, gain.right * volume};
+    }
+
+private:
+    Entity radio{};
 };
 }

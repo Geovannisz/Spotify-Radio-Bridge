@@ -217,7 +217,7 @@ struct RouteAttempt {
 };
 
 int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game, int& previousStatus,
-                      RouteAttempt& attempt) {
+                      RouteAttempt& attempt, PlaybackControls* controls, HANDLE stop) {
     const auto direct = [&](const char* reason) {
         if (!routing.restore()) return 3;
         InterlockedExchange(&spatial->transport, static_cast<LONG>(SpotifyTransport::Direct));
@@ -251,7 +251,7 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
             const auto confirmed = routing.inspect(*devices.Get());
             if (confirmed.sessionsComplete && confirmed.sink == endpoints.sink &&
                 confirmed.otherProcess == endpoints.otherProcess && !confirmed.targetProcess &&
-                WaitForSingleObject(game, 0) == WAIT_TIMEOUT) {
+                waitPlayback(game, stop, 0) == WAIT_TIMEOUT) {
                 if (!routing.redirect(endpoints.otherProcess, endpoints.sink))
                     return direct("Windows declined the per-app output change");
                 attempt.requestedAt = GetTickCount64();
@@ -307,8 +307,9 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
         if (SUCCEEDED(status)) std::printf("Spatial Spotify active: verified alternate source and main Windows output.\n");
         std::array<std::array<short, 16384>, 4> buffers{};
         spotify_radio::StereoGain previous{};
-        spotify_radio::SpatialProcessor processor(spatial ? spotify_radio::SpatialSettings::load()
-                                                          : spotify_radio::SpatialSettings{});
+        auto settings = spotify_radio::SpatialSettings::load();
+        settings.targetRms = settings.spotifyTargetRms;
+        spotify_radio::SpatialProcessor processor(settings, settings.spotifyGainDb, spotify_radio::spotifyLeveling);
         bool receiverMuted = false;
         AudioDiagnostics diagnostics;
         const HANDLE spotifyProcess = OpenProcess(SYNCHRONIZE, FALSE, spotify);
@@ -363,7 +364,7 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
             status = HRESULT_FROM_WIN32(GetLastError());
         }
         for (unsigned step = 0; SUCCEEDED(status) &&
-             (game ? WaitForSingleObject(game, 0) == WAIT_TIMEOUT : step < 650); ++step) {
+             (game ? waitPlayback(game, stop, 0) == WAIT_TIMEOUT : step < 650); ++step) {
             diagnostics.beginLoop(spatial);
             const auto scanUs = lastRouteUs.exchange(0, std::memory_order_relaxed);
             diagnostics.count.maxRouteUs = (std::max)(diagnostics.count.maxRouteUs, scanUs);
@@ -401,8 +402,14 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
                 source->GetState(&voice, XAUDIO2_VOICE_NOSAMPLESPLAYED);
                 auto& pcm = buffers[submitted % buffers.size()];
                 if (voice.BuffersQueued < 3 && frames <= pcm.size()/2) {
-                    const auto gain = spatial ? currentSpatial(*spatial) : spotify_radio::spatialGain(
+                    auto gain = spatial ? currentSpatial(*spatial) : spotify_radio::spatialGain(
                         {step < 325 ? -5.0f : 5.0f, 2, 0}, {}, {}, {1,0,0}, false, true);
+                    if (controls) {
+                        const auto volume = readControl(controls->paused) ? 0.0f
+                            : std::clamp(readControl(controls->volume), 0L, 100L) / 100.0f;
+                        gain.left *= volume;
+                        gain.right *= volume;
+                    }
                     const bool silent = !data || (flags & AUDCLNT_BUFFERFLAGS_SILENT);
                     const auto* input = reinterpret_cast<const short*>(data);
                     if (spatial) {
@@ -457,7 +464,7 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
     master->DestroyVoice();
     std::printf("Spotify WASAPI -> XAudio2: hr=%08lx capture=%u output=%u energy=%.0f\n",
                 status, captured, submitted, energy);
-    if (FAILED(status) && status != E_ABORT && WaitForSingleObject(game, 0) == WAIT_TIMEOUT)
+    if (FAILED(status) && status != E_ABORT && waitPlayback(game, stop, 0) == WAIT_TIMEOUT)
         return direct("the spatial audio stream failed");
     return SUCCEEDED(status) && submitted && (spatial || energy > 0) ? 0 : 5;
 }
@@ -516,7 +523,30 @@ bool checkSpatialProcessor() {
     if (output.back() != 0) return false;
     input.fill(32767);
     normalized.render(input.data(), output.data(), 441, {1, 1}, 1);
-    return std::all_of(output.begin(), output.end(), [](short value) { return std::abs(value) <= 30802; });
+    if (!std::all_of(output.begin(), output.end(), [](short value) { return std::abs(value) <= 30802; })) return false;
+
+    SpatialSettings spotifySettings;
+    spotifySettings.targetRms = spotifySettings.spotifyTargetRms;
+    spotifySettings.interior = 0.277f;
+    spotifySettings.radioVolume = 1.0f;
+    SpatialProcessor spotify(spotifySettings, 0.0f, spotifyLeveling);
+    const auto renderAtLevel = [&](int amplitude) {
+        for (size_t frame = 0; frame < input.size() / 2; ++frame) {
+            const auto sample = static_cast<short>(std::lround(amplitude * std::sin(frame * 6.283185307179586 / 49)));
+            input[2 * frame] = input[2 * frame + 1] = sample;
+        }
+        for (int block = 0; block < 900; ++block) spotify.render(input.data(), output.data(), 441, {1, 1}, 1);
+        double energy = 0;
+        for (const auto sample : output) energy += double(sample) * sample;
+        return std::sqrt(energy / output.size()) / 32768.0;
+    };
+    const double full = renderAtLevel(24000);
+    const double low = renderAtLevel(240);
+    const double nearSilent = renderAtLevel(28);
+    if (full <= 0 || std::abs(20 * std::log10(low / full)) > 0.5 ||
+        std::abs(20 * std::log10(nearSilent / full)) > 0.5) return false;
+    spotify.render(nullptr, output.data(), 441, {1, 1}, 1);
+    return std::all_of(output.begin(), output.end(), [](short value) { return value == 0; });
 }
 
 struct HandleCloser {
@@ -527,7 +557,11 @@ int main(int argc, char** argv) {
     const auto directory = moduleDirectory();
     if (directory.empty()) return 1;
     DWORD pid = 0;
-    const bool local = argc == 3 && std::string_view(argv[2]) == "local";
+    const std::string_view sourceName = argc == 3 ? argv[2] : "";
+    const auto selected = sourceName == "local" ? RadioSource::Local :
+                          sourceName == "youtube" ? RadioSource::YouTube :
+                          sourceName == "plex" ? RadioSource::Plex : RadioSource::Spotify;
+    const bool local = selected != RadioSource::Spotify;
     if ((argc == 2 || local) && argv[1][0] >= '0' && argv[1][0] <= '9') {
         char* end = nullptr;
         const auto number = std::strtoul(argv[1], &end, 10);
@@ -558,7 +592,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc == 2 && std::string_view(argv[1]) == "--self-test-spatial") {
         const bool verified = checkSpatialProcessor();
-        std::printf("Spatial DSP: stereo, distance, peak limit, fade and quiet input: %s\n", verified ? "PASS" : "FAIL");
+        std::printf("Spatial DSP: stereo, distance, peak limit, fade and Spotify leveling: %s\n", verified ? "PASS" : "FAIL");
         return verified ? 0 : 1;
     }
     if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return 1;
@@ -604,6 +638,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     const HANDLE game = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    std::unique_ptr<void, HandleCloser> sourceStop(OpenEventW(SYNCHRONIZE, FALSE, sourceStopName(pid).c_str()));
     wchar_t name[70]{};
     swprintf_s(name, L"Local\\LarpSpotifySpatial-%lu", pid);
     const HANDLE mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, name);
@@ -612,26 +647,28 @@ int main(int argc, char** argv) {
     int result = (game && spatial) ? 0 : 3;
     if (game && spatial && local) {
         try {
-            result = local_music::play(pid, game, *spatial, directory);
+            result = local_music::play(pid, game, sourceStop.get(), *spatial, directory, selected);
         } catch (const std::exception& error) {
             std::printf("Local Radio: playback could not continue (%s).\n", error.what());
             result = 5;
         }
     } else if (game && spatial) {
         AudioRouting routing(ini.c_str());
+        PlaybackMapping controls(pid, false);
         wchar_t playback[16]{};
         GetPrivateProfileStringW(L"AudioRouting", L"Playback", L"Auto", playback, ARRAYSIZE(playback), ini.c_str());
         const bool preferDirect = _wcsicmp(playback, L"Direct") == 0;
         int previousStatus = 0;
         RouteAttempt attempt;
-        while (WaitForSingleObject(game, 0) == WAIT_TIMEOUT) {
+        while (waitPlayback(game, sourceStop.get(), 0) == WAIT_TIMEOUT) {
             if (!attempt.direct && preferDirect && routing.restore()) {
                 InterlockedExchange(&spatial->transport, static_cast<LONG>(SpotifyTransport::Direct));
                 attempt.direct = true;
                 std::printf("Direct Spotify playback: selected in Spotify Radio setup.\n");
             }
-            if (!attempt.direct && !preferDirect) checkSpotifyRoute(routing, spatial, game, previousStatus, attempt);
-            if (WaitForSingleObject(game, 1500) != WAIT_TIMEOUT) break;
+            if (!attempt.direct && !preferDirect)
+                checkSpotifyRoute(routing, spatial, game, previousStatus, attempt, controls.get(), sourceStop.get());
+            if (waitPlayback(game, sourceStop.get(), 1500) != WAIT_TIMEOUT) break;
         }
         if (routing.hasPendingRestore()) {
             // Pause playback started by the station while the output is still isolated.

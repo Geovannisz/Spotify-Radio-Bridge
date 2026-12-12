@@ -12,7 +12,7 @@ foreach ($name in $paths) {
 }
 function Digest($file) { (Get-FileHash -LiteralPath $file).Hash }
 $original = $paths | ForEach-Object { Digest (Join-Path $game $_) }
-$exe = Join-Path $PSScriptRoot 'dist/JaxeSpotifyRadioSetup.exe'
+$exe = Join-Path $PSScriptRoot 'dist/SpotifyRadioBridgeSetup.exe'
 $assembly = [Reflection.Assembly]::LoadFrom($exe)
 $driver = [Activator]::CreateInstance($assembly.GetType('Engine'), $true)
 $processSource = Join-Path $work 'ProcessFixture.cs'
@@ -160,6 +160,41 @@ try {
             throw 'Uninstall did not preserve the independent mod and original resources.'
         }
         Write-Host "Verified $kind layout."
+    }
+    foreach ($kind in 'Nerr','Vodka') {
+        $launcher = Join-Path $work "$kind fixture"
+        $root = if ($kind -eq 'Nerr') { "$launcher/runtime" } else { $launcher }
+        $null = New-Item -ItemType Directory -Path "$root/bin","$root/mods" -Force
+        $hostExe = if ($kind -eq 'Nerr') { "$root/bin/larp.exe" } else { "$root/vodka.exe" }
+        Copy-Item -LiteralPath $fixtureExe -Destination $hostExe
+        $loaderPath = "$root/mods/ViceHook.dll"
+        $expectedPlugin = if ($kind -eq 'Nerr') { 'zSpotifyRadioTrial.asi' } else { 'zSpotifyRadioTrial.dll' }
+        $otherPlugin = if ($kind -eq 'Nerr') { 'zSpotifyRadioTrial.dll' } else { 'zSpotifyRadioTrial.asi' }
+        if ($kind -eq 'Nerr') {
+            Set-Content -LiteralPath $loaderPath -Value 'Existing runner loader'
+            $loader = Digest $loaderPath
+            RunEngine 'install' $launcher $game
+        } else {
+            $loader = 'A3BAF57EBE495979EE49126096110A0F1BD1DB4A056108F329834700AB0981C3'
+            @{paths=@{gameDir=$game; larpExe=$hostExe}} | ConvertTo-Json |
+                Set-Content -LiteralPath "$root/launcher-config.json" -Encoding UTF8
+            RunEngine 'install' $launcher $null
+            if (Compare-Object $original ($paths | ForEach-Object { Digest (Join-Path $game $_) })) {
+                throw 'Vodka changed the shared game resources.'
+            }
+        }
+        $status = RunEngine 'status' $launcher $null | ConvertFrom-Json
+        if (!$status.installed -or !$status.filesPresent -or !(Test-Path "$root/mods/$expectedPlugin") -or
+            (Test-Path "$root/mods/$otherPlugin") -or (Digest $loaderPath) -ne $loader) {
+            throw "$kind installation did not select the correct loader and plugin."
+        }
+        RunEngine 'update' $launcher $null
+        RunEngine 'uninstall' $launcher $null
+        if ((Digest $loaderPath) -ne $loader -or (Test-Path "$root/mods/$expectedPlugin") -or
+            (Compare-Object $original ($paths | ForEach-Object { Digest (Join-Path $game $_) }))) {
+            throw "$kind uninstall did not preserve the runner loader and restore the stock resources."
+        }
+        Write-Host "Verified $kind installation layout."
     }
     foreach ($name in $paths) { Remove-Item -LiteralPath (Join-Path $game $name) }
 } finally {

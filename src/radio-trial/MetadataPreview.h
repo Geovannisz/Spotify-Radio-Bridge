@@ -12,7 +12,7 @@ constexpr uint32_t rawProperty = 0x6844ca32;
 constexpr uint32_t styleProperty = 0xb90f95b4;
 // The prefab binds this style to the false branch of _isAudioEnabled.
 constexpr uint32_t radioOffStyle = 0x44fe7615;
-const char* stationLabel = "Spotify Radio";
+std::atomic<const char*> stationLabel{"Spotify Radio"};
 using Update = void (*)(uintptr_t, const uint32_t*);
 using SetRaw = void (*)(uintptr_t, const char*);
 
@@ -77,6 +77,14 @@ bool isStockWkttLabel(uintptr_t widget) {
     return false;
 }
 
+bool isCustomRadioLabel(uintptr_t widget) {
+    constexpr RadioSource sources[]{RadioSource::Spotify, RadioSource::Local, RadioSource::YouTube, RadioSource::Plex};
+    for (const auto source : sources) {
+        if (rawEquals(widget, ::stationLabel(source), true)) return true;
+    }
+    return false;
+}
+
 bool readMetadata(bool isTitle, char (&value)[textCapacity], LONG expected = 0, LONG* readSequence = nullptr) {
     const DesktopBridge* bridge = desktop.load(std::memory_order_acquire);
     if (!bridge) return false;
@@ -126,9 +134,9 @@ void update(uintptr_t widget, const uint32_t* property) {
     }
 
     const bool stationNameUpdate = name == mediaTitle && *property == rawProperty;
-    const bool replaceLabel = stationNameUpdate && isStockWkttLabel(widget);
+    const bool replaceLabel = stationNameUpdate && (isStockWkttLabel(widget) || isCustomRadioLabel(widget));
     if (stationNameUpdate) {
-        spotifyBatch = replaceLabel || rawEquals(widget, stationLabel, true);
+        spotifyBatch = replaceLabel;
         labelTime = GetTickCount64();
         offInBatch = false;
         if (spotifyBatch) reportOnce(1, "[SpotifyMetadataPreview] Native Spotify Radio label observed.");
@@ -144,8 +152,9 @@ void update(uintptr_t widget, const uint32_t* property) {
     if (name == mediaTitle || *property == rawProperty) {
         original(widget, property);
         if (replaceLabel) {
-            applyText(widget, stationLabel);
-            if (rawEquals(widget, stationLabel)) {
+            const auto* label = stationLabel.load(std::memory_order_relaxed);
+            applyText(widget, label);
+            if (rawEquals(widget, label)) {
                 reportOnce(16, "[SpotifyMetadataPreview] Replaced WKTT label in the native selector.");
             }
         }

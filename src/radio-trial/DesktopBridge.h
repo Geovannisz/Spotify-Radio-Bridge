@@ -3,14 +3,7 @@
 
 HMODULE radioModule;
 
-DesktopBridge* startDesktop(bool playLocalMusic) {
-    wchar_t path[MAX_PATH]{};
-    const DWORD length = GetModuleFileNameW(radioModule, path, MAX_PATH);
-    if (!length || length >= MAX_PATH) return nullptr;
-    const std::wstring modulePath(path, length);
-    const auto slash = modulePath.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) return nullptr;
-    const auto folder = modulePath.substr(0, slash);
+DesktopBridge* createDesktopBridge() {
     const auto pid = std::to_wstring(GetCurrentProcessId());
     const auto name = L"Local\\LarpSpotifyRadio-" + pid;
     HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
@@ -29,28 +22,8 @@ DesktopBridge* startDesktop(bool playLocalMusic) {
     }
 
     bridge->magic = desktopBridgeMagic;
-    if (playLocalMusic) return bridge;
-
-    const auto executable = folder + L"\\SpotifyRadioMetadata.exe";
-    auto command = L"\"" + executable + L"\" " + pid;
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
-                       nullptr, folder.c_str(), &startup, &process)) {
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-        // The native station and shared state both live until the game exits.
-        return bridge;
-    }
-
-    char message[92]{};
-    std::snprintf(message, sizeof(message), "[RadioTrial] Spotify helper start failed: Windows %lu.",
-                  GetLastError());
-    logLine(message);
-    UnmapViewOfFile(bridge);
-    CloseHandle(mapping);
-    return nullptr;
+    // The native station and its named mapping both live until game exit.
+    return bridge;
 }
 
 void showNowPlaying(const DesktopBridge& bridge, const char* stationLabel, LONG& previous) {

@@ -37,7 +37,8 @@ try {
     Copy-Item -LiteralPath "$RepoRoot/assets/SpotifyRadio.rgb" -Destination "$engineDir/assets/SpotifyRadio.rgb"
     Copy-Item -LiteralPath "$RepoRoot/tools/prepare-wktt-logo.mjs" -Destination "$engineDir/tools/prepare-wktt-logo.mjs"
     Copy-Item -LiteralPath "$RepoRoot/tools/reencode-chunk.mjs" -Destination "$engineDir/tools/reencode-chunk.mjs"
-    foreach ($name in 'zSpotifyRadioTrial.dll', 'SpotifySpatialAudio.exe', 'SpotifyRadioMetadata.exe', 'SpotifyRadio.ini') {
+    Copy-Item -LiteralPath "$RepoRoot/tools/import-music.mjs" -Destination "$engineDir/tools/import-music.mjs"
+    foreach ($name in 'zSpotifyRadioTrial.dll', 'SpotifySpatialAudio.exe', 'SpotifyRadioMetadata.exe', 'RadioControlPanel.exe', 'SpotifyRadio.ini') {
         Copy-Item -LiteralPath (Join-Path $modsBuilt $name) -Destination "$engineDir/mods/$name"
     }
     $viceHook = Join-Path $PSScriptRoot 'third-party/ViceHook.dll'
@@ -59,7 +60,7 @@ try {
     $zip = "$buildResolved/payload.zip"
     Compress-Archive -Path "$payload/*" -DestinationPath $zip -Force
     $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    $exe = [IO.Path]::Combine($PSScriptRoot, 'dist', 'JaxeSpotifyRadioSetup.exe')
+    $exe = [IO.Path]::Combine($PSScriptRoot, 'dist', 'SpotifyRadioBridgeSetup.exe')
     $zip = (Resolve-Path -LiteralPath $zip).Path
     $source = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Setup.cs").Path
     $manifest = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Setup.manifest").Path
@@ -83,7 +84,8 @@ try {
     }
     Write-Host "Built: $exe"
     certutil -hashfile $exe SHA256
-    $cli = Join-Path $PSScriptRoot 'dist/JaxeSpotifyRadioCLI-v1.6.0.zip'
+    $cli = Join-Path $PSScriptRoot ('dist/SpotifyRadioBridgeCLI-v' + (& $Node "$engineDir/Install.mjs" --version) + '.zip')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the CLI version.' }
     Copy-Item -LiteralPath $zip -Destination $cli -Force
     Write-Host "Built: $cli"
     certutil -hashfile $cli SHA256

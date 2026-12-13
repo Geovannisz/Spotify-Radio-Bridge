@@ -17,9 +17,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyProduct("Spotify Radio Bridge Installer")]
 [assembly: AssemblyTitle("Spotify Radio Bridge Installer")]
-[assembly: AssemblyVersion("1.8.0.0")]
-[assembly: AssemblyFileVersion("1.8.0.0")]
-[assembly: AssemblyInformationalVersion("1.8.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
+[assembly: AssemblyInformationalVersion("1.9.0")]
 
 sealed class Engine : IDisposable
 {
@@ -53,7 +53,7 @@ sealed class Engine : IDisposable
         } catch { Dispose(); throw; }
     }
 
-    static string Quote(string value)
+    internal static string Quote(string value)
     {
         return "\"" + Regex.Replace(value, "(\\\\*)(\"|$)", m =>
             m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Value == "\"" ? "\\\"" : "")) + "\"";
@@ -129,6 +129,7 @@ sealed class Layout
     public string game { get; set; }
     public string source { get; set; }
     public bool installed { get; set; }
+    public string installedVersion { get; set; }
     public bool viceHook { get; set; }
     public bool modsEnabled { get; set; }
     public bool shuffle { get; set; }
@@ -156,11 +157,15 @@ sealed class Setup : Form
         install = new Button(), update = new Button(), uninstall = new Button(),
         mixer = new Button(), confirm = new Button(), verify = new Button(), setupAudio = new Button(),
         diagnose = new Button(), useSpotify = new Button(), useLocal = new Button(), openMusic = new Button(),
-        chooseMusic = new Button();
+        chooseMusic = new Button(), updateSetup = new Button();
     readonly CheckBox directOutput = new CheckBox(), shuffleMusic = new CheckBox(), subfolders = new CheckBox();
     readonly ProgressBar progress = new ProgressBar();
     readonly LinkLabel legal = new LinkLabel();
     readonly System.Windows.Forms.Timer refresh = new System.Windows.Forms.Timer();
+    readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+    CancellationTokenSource updateDownload;
+    ReleaseUpdater.AvailableUpdate availableUpdate;
+    bool checkingUpdate;
     Layout layout;
     bool busy, changing, manualGame;
     string locale = "en";
@@ -182,7 +187,7 @@ sealed class Setup : Form
         return Translations.TryGetValue(locale, out messages) && messages.TryGetValue(english, out text) ? text : english;
     }
 
-    public Setup()
+    public Setup(string handoffRoot = null, string handoffLanguage = null)
     {
         Text = "Spotify Radio Bridge Setup";
         StartPosition = FormStartPosition.CenterScreen;
@@ -194,7 +199,7 @@ sealed class Setup : Form
         Font = new Font("Segoe UI", 10);
         DoubleBuffered = true;
         BuildInterface();
-        language.SelectedIndex = 0;
+        language.SelectedIndex = Math.Max(0, Array.IndexOf(LocaleIds, handoffLanguage));
         refresh.Interval = 450;
         refresh.Tick += async (sender, e) => { refresh.Stop(); await Inspect(false); };
         root.TextChanged += (sender, e) => {
@@ -203,14 +208,30 @@ sealed class Setup : Form
             refresh.Stop(); refresh.Start();
         };
         game.TextChanged += (sender, e) => { if (!changing) manualGame = true; };
-        Shown += async (sender, e) => await Detect();
+        Shown += async (sender, e) =>
+        {
+            if (handoffLanguage == null)
+            {
+                await Task.WhenAll(Detect(), CheckSetupUpdate(false));
+                return;
+            }
+            var selected = FindRoot(handoffRoot);
+            if (selected == null) { await Detect(); return; }
+            SetRoot(selected);
+            await Inspect(true);
+            Version installed;
+            if (layout != null && layout.installed &&
+                Version.TryParse(layout.installedVersion, out installed) && installed < ReleaseUpdater.CurrentVersion)
+                await Operate("update");
+        };
         FormClosing += (sender, e) => {
             if (busy) {
                 e.Cancel = true;
+                if (updateDownload != null) updateDownload.Cancel();
                 status.Text = T("Wait for the current operation to finish.");
             }
         };
-        FormClosed += (sender, e) => engine.Dispose();
+        FormClosed += (sender, e) => { lifetime.Cancel(); lifetime.Dispose(); engine.Dispose(); };
     }
 
     Label Caption(Label label, string text, float size, Color color)
@@ -299,7 +320,15 @@ sealed class Setup : Form
         };
         header.Controls.Add(language, 1, 0);
         Add(body, header, 60);
-        Add(body, Caption(subtitle, "", 10, Green), 32);
+        var versionRow = Table(2);
+        versionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        versionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        versionRow.Controls.Add(Caption(subtitle, "", 10, Green), 0, 0);
+        Style(updateSetup, false);
+        updateSetup.Height = 28;
+        updateSetup.Margin = new Padding(0, 1, 0, 2);
+        versionRow.Controls.Add(updateSetup, 1, 0);
+        Add(body, versionRow, 36);
         Add(body, Caption(rootLabel, "", 11, Foreground), 32);
         foreach (var button in new[]{browse, browseGame, detect, update, uninstall, mixer, confirm, verify,
                 setupAudio, diagnose, useSpotify, useLocal, openMusic, chooseMusic}) Style(button, false);
@@ -395,6 +424,7 @@ sealed class Setup : Form
         verify.Click += async (sender, e) => await Operate("verify-audio");
         setupAudio.Click += async (sender, e) => await ScanAudio();
         diagnose.Click += async (sender, e) => await ExportDiagnostics();
+        updateSetup.Click += async (sender, e) => await OnSetupUpdateClick();
     }
 
     void Translate()
@@ -432,6 +462,7 @@ sealed class Setup : Form
 
     void UpdateButtons()
     {
+        UpdateSetupButton();
         root.Enabled = browse.Enabled = detect.Enabled =
             language.Enabled = mixer.Enabled = !busy;
         game.Enabled = browseGame.Enabled = !busy && (layout == null || !layout.installed);
@@ -476,6 +507,86 @@ sealed class Setup : Form
     }
 
     static bool Same(string left, string right) { return String.Equals(left, right, StringComparison.OrdinalIgnoreCase); }
+
+    void UpdateSetupButton()
+    {
+        updateSetup.Enabled = updateDownload != null || (!busy && !checkingUpdate);
+        updateSetup.Text = updateDownload != null ? T("Cancel download") :
+            checkingUpdate ? T("Checking for updates…") :
+            availableUpdate != null ? String.Format(T("Get setup v{0}"), availableUpdate.Version) :
+            T("Check for updates");
+    }
+
+    async Task CheckSetupUpdate(bool manual)
+    {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        UpdateSetupButton();
+        using (var check = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
+        {
+            check.CancelAfter(TimeSpan.FromSeconds(25));
+            try
+            {
+                availableUpdate = await Task.Run(() => ReleaseUpdater.Check(check.Token));
+                if (manual && !IsDisposed && availableUpdate == null)
+                    MessageBox.Show(this, T("This setup is up to date."), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception error)
+            {
+                if (manual && !IsDisposed) ShowSetupUpdateError(error);
+            }
+            finally
+            {
+                checkingUpdate = false;
+                if (!IsDisposed) UpdateSetupButton();
+            }
+        }
+    }
+
+    void ShowSetupUpdateError(Exception error)
+    {
+        status.ForeColor = Warning;
+        status.Text = T("Setup could not be updated. See details below.");
+        details.Text = error.Message;
+    }
+
+    async Task OnSetupUpdateClick()
+    {
+        if (updateDownload != null) { updateDownload.Cancel(); return; }
+        if (busy || checkingUpdate) return;
+        var update = availableUpdate;
+        if (update == null) { await CheckSetupUpdate(true); return; }
+        if (MessageBox.Show(this, String.Format(T("Download and open setup v{0}? Close the game first if you want to update the mod."), update.Version),
+            Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+
+        var selected = layout == null ? FindRoot(root.Text.Trim()) : layout.root;
+        var arguments = "--after-update " + Engine.Quote(locale) +
+            (selected == null ? "" : " " + Engine.Quote(selected));
+        bool opened = false;
+        using (var download = new CancellationTokenSource(TimeSpan.FromMinutes(10)))
+        {
+            updateDownload = download;
+            Begin(T("Downloading and verifying setup…"));
+            try
+            {
+                string file = await Task.Run(() => ReleaseUpdater.Download(update, download.Token));
+                download.Token.ThrowIfCancellationRequested();
+                ReleaseUpdater.Launch(file, update, arguments);
+                opened = true;
+            }
+            catch (Exception error)
+            {
+                if (download.IsCancellationRequested) status.Text = T("Setup download canceled.");
+                else ShowSetupUpdateError(error);
+            }
+            finally
+            {
+                updateDownload = null;
+                End();
+            }
+        }
+        if (opened) Close();
+    }
 
     void OpenMusicFolder()
     {
@@ -865,6 +976,7 @@ sealed class Setup : Form
 
     static int SelfTest()
     {
+        ReleaseUpdater.SelfTest();
         var english = Translations["en"];
         foreach (var id in LocaleIds) {
             Dictionary<string, string> messages;
@@ -924,12 +1036,20 @@ sealed class Setup : Form
                 return 13;
             }
         }
-        bool first;
-        using (var instance = new Mutex(true, @"Local\SpotifyRadioGraphicalSetup", out first)) {
-            if (!first) return 0;
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new Setup());
+        bool afterUpdate = (args.Length == 2 || args.Length == 3) && args[0] == "--after-update" &&
+            LocaleIds.Contains(args[1]);
+        using (var instance = new Mutex(false, @"Local\SpotifyRadioGraphicalSetup")) {
+            try {
+                if (!instance.WaitOne(afterUpdate ? 30000 : 0)) {
+                    if (afterUpdate) MessageBox.Show("Close the previous setup and open the update again.", "Spotify Radio Bridge Setup");
+                    return afterUpdate ? 1 : 0;
+                }
+            } catch (AbandonedMutexException) { }
+            try {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new Setup(afterUpdate && args.Length == 3 ? args[2] : null, afterUpdate ? args[1] : null));
+            } finally { instance.ReleaseMutex(); }
         }
         return 0;
     }

@@ -63,9 +63,10 @@ try {
     $exe = [IO.Path]::Combine($PSScriptRoot, 'dist', 'SpotifyRadioBridgeSetup.exe')
     $zip = (Resolve-Path -LiteralPath $zip).Path
     $source = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Setup.cs").Path
+    $updater = (Resolve-Path -LiteralPath "$PSScriptRoot/src/ReleaseUpdater.cs").Path
     $manifest = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Setup.manifest").Path
     $locales = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Locales.json").Path
-    & $csc /nologo /warnaserror /optimize+ /target:winexe /platform:x64 /codepage:65001 "/out:$exe" "/win32manifest:$manifest" "/resource:$zip,SpotifyRadio.Payload" "/resource:$locales,SpotifyRadio.Locales" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll $source
+    & $csc /nologo /warnaserror /optimize+ /target:winexe /platform:x64 /codepage:65001 "/out:$exe" "/win32manifest:$manifest" "/resource:$zip,SpotifyRadio.Payload" "/resource:$locales,SpotifyRadio.Locales" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll $source $updater
     if ($LASTEXITCODE -ne 0) { throw 'Could not compile the GUI.' }
 
     $temp = Join-Path $TestTempRoot ('sr-' + [Guid]::NewGuid().ToString('N').Substring(0,12))

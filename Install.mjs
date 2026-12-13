@@ -9,7 +9,7 @@ import { reencodeChunk } from './tools/reencode-chunk.mjs';
 import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.8.0';
+const version = '1.9.0';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
 const asiPlugin = 'zSpotifyRadioTrial.asi';
@@ -522,9 +522,10 @@ async function main() {
 
     if (action === 'status') {
         const installed = exists(journal);
+        const manifest = installed ? JSON.parse(fs.readFileSync(journal, 'utf8')) : null;
         let game = '';
         if (installed) {
-            game = JSON.parse(fs.readFileSync(journal, 'utf8')).game ?? '';
+            game = manifest.game ?? '';
         } else {
             try { game = resolveGameDir(root, gameArg); } catch { game = ''; }
         }
@@ -535,6 +536,7 @@ async function main() {
             mods,
             game,
             installed,
+            installedVersion: manifest?.version ?? null,
             source: installed ? radioSettings(mods).source : 'Spotify',
             viceHook: exists(path.join(mods, 'ViceHook.dll')),
             isJaxe: exists(path.join(root, 'bin', 'jaxe.exe')) || exists(path.join(root, 'jaxe.exe')),

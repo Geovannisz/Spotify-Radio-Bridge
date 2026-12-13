@@ -2,17 +2,17 @@
 
 Play Spotify Desktop, your own music files, or imported YouTube and Plex playlists through the WKTT radio slot on supported Windows launchers. Use the same station in a vehicle, on a supported personal receiver, or on a portable radio you pick up or find in the world.
 
-**[Download v1.8.0](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.8.0)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
+**[Download v1.9.0](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.0)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
 
 | Download | Use it for |
 | --- | --- |
-| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.8.0/SpotifyRadioBridgeSetup-v1.8.0.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
-| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.8.0/SpotifyRadioBridgeCLI-v1.8.0.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
+| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.0/SpotifyRadioBridgeSetup-v1.9.0.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
+| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.0/SpotifyRadioBridgeCLI-v1.9.0.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
 
 ## Install or update
 
 1. Close the game and its launcher. Wait for the radio helpers to exit.
-2. Run **SpotifyRadioBridgeSetup-v1.8.0.exe**. Setup opens in English. Choose another language from the upper-right menu.
+2. Run **SpotifyRadioBridgeSetup-v1.9.0.exe**. Setup opens in English. Choose another language from the upper-right menu.
 3. Review the directories detected by setup. Use **Browse** if either path is missing or points to a different installation.
 
    | Setup field | Directory to select |
@@ -22,6 +22,12 @@ Play Spotify Desktop, your own music files, or imported YouTube and Plex playlis
 
 4. Click **Install**, or **Update / Repair** if you already use the mod. Update keeps `SpotifyRadio.ini`, **User Music**, and imported libraries. Repair also reapplies the icon and label when an update has restored the supported stock files.
 5. Choose **Use Spotify** or **Use Local Radio**. Start your launcher with mods enabled, load story mode or free roam, and tune to the station in the **WKTT** slot. In Jaxe, the setting is **System > Mods**. For the first test, use a vehicle with its radio turned on.
+
+### Update the Windows installer
+
+Download v1.9.0 manually once if you have an older installer. From v1.9.0 onward, setup checks GitHub when you open it. You can also select **Check for updates**. Select **Get setup** and confirm to download and open a newer stable installer.
+
+Setup verifies the download size, the SHA-256 checksum published alongside the release, and the installer version before opening the file. The previous installer stays available if the download fails or you cancel. The new installer uses the selected launcher and applies **Update / Repair** to an older managed installation after the game closes. If the game is still running, close it and press **Update / Repair** in the new window. Manual downloads and the CMD ZIP remain available on the release page.
 
 Setup verifies the game resources it patches and stops if they belong to an unknown build or were changed by another tool. Use one radio replacement at a time.
 
@@ -177,7 +183,7 @@ Close the game, wait for the helpers, and choose **Uninstall**. Setup keeps your
 
 Install Visual Studio 2022 Build Tools with Desktop C++ x64, a Windows SDK with `Windows.winmd`, .NET Framework 4.x, and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`. The build checks the desktop bridge, playback panel, audio DSP and installer languages. [Installer verification](installer/README.md) exercises installation against disposable copies of the game resources.
 
-The release includes `SHA256SUMS-v1.8.0.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.8.0.exe` in PowerShell, or point the command at the CLI ZIP.
+The release includes `SHA256SUMS-v1.9.0.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.0.exe` in PowerShell, or point the command at the CLI ZIP.
 
 ## Credits and license
 

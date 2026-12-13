@@ -32,7 +32,7 @@ std::atomic<bool> diagnosticSelected{false};
 enum class UiEvent {
     Label, LabelMismatch, TitleBatch, ArtistBatch, TitleOff, ArtistOff,
     TitleMissing, ArtistMissing, TitleApplied, ArtistApplied,
-    LayoutSeen, LayoutRegistry, LayoutLabel, LayoutWidgets, LayoutMetadata, Count
+    LayoutSeen, LayoutRegistry, LayoutLabel, LayoutWidgets, LayoutMetadata, LayoutApplied, Count
 };
 
 void traceUi(UiEvent event, LONG sequence, const char* detail, int size = -1, int accepted = -1) {

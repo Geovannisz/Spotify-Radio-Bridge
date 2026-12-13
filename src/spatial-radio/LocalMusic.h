@@ -60,6 +60,8 @@ public:
         createType = loadFunction<decltype(&MFCreateMediaType)>(platform, "MFCreateMediaType");
         createReader = loadFunction<decltype(&MFCreateSourceReaderFromByteStream)>(
             readerModule, "MFCreateSourceReaderFromByteStream");
+        createReaderFromPath = loadFunction<decltype(&MFCreateSourceReaderFromURL)>(
+            readerModule, "MFCreateSourceReaderFromURL");
         started = startup && shutdown && createFile && createType && createReader &&
                   SUCCEEDED(startup(MF_VERSION, MFSTARTUP_LITE));
         return started;
@@ -69,9 +71,15 @@ public:
         ComPtr<IMFByteStream> stream;
         ComPtr<IMFSourceReader> reader;
         ComPtr<IMFMediaType> requested;
-        if (FAILED(createFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE,
-                              file.c_str(), &stream)) ||
-            FAILED(createReader(stream.Get(), nullptr, &reader)) ||
+        auto result = createFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE,
+                                 file.c_str(), &stream);
+        if (SUCCEEDED(result)) {
+            result = createReader(stream.Get(), nullptr, &reader);
+            // A path lets Media Foundation choose a handler by extension.
+            if (FAILED(result) && createReaderFromPath && file.is_absolute())
+                result = createReaderFromPath(file.c_str(), nullptr, reader.ReleaseAndGetAddressOf());
+        }
+        if (FAILED(result) ||
             FAILED(reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE)) ||
             FAILED(reader->SetStreamSelection(audioStream, TRUE)) ||
             FAILED(createType(&requested)) ||
@@ -103,20 +111,54 @@ private:
     decltype(&MFCreateFile) createFile = nullptr;
     decltype(&MFCreateMediaType) createType = nullptr;
     decltype(&MFCreateSourceReaderFromByteStream) createReader = nullptr;
+    decltype(&MFCreateSourceReaderFromURL) createReaderFromPath = nullptr;
     bool started = false;
 };
 
-std::vector<fs::path> scanFolder(const fs::path& folder) {
+fs::path configuredFolder(const std::wstring& settings) {
+    // Hex-encoded UTF-8 paths work with any encoding already used by the INI.
+    std::wstring encoded(65536, L'\0');
+    const auto length = GetPrivateProfileStringW(L"Radio", L"MusicFolderUtf8", L"",
+        encoded.data(), static_cast<DWORD>(encoded.size()), settings.c_str());
+    if (!length || length >= encoded.size() - 1 || length % 2) return {};
+    const auto digit = [](wchar_t c) {
+        if (c >= L'0' && c <= L'9') return c - L'0';
+        if (c >= L'a' && c <= L'f') return c - L'a' + 10;
+        if (c >= L'A' && c <= L'F') return c - L'A' + 10;
+        return -1;
+    };
+    std::string bytes;
+    bytes.reserve(length / 2);
+    for (DWORD i = 0; i < length; i += 2) {
+        const int high = digit(encoded[i]), low = digit(encoded[i + 1]);
+        if (high < 0 || low < 0 || high * 16 + low < 32) return {};
+        bytes.push_back(static_cast<char>(high * 16 + low));
+    }
+    const auto size = static_cast<int>(bytes.size());
+    const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), size, nullptr, 0);
+    if (!count) return {};
+    std::wstring result(count, L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), size, result.data(), count)) return {};
+    fs::path folder(result);
+    return folder.is_absolute() ? folder : fs::path{};
+}
+
+std::vector<fs::path> scanFolder(const fs::path& folder, bool subfolders = false) {
     std::vector<fs::path> tracks;
     std::error_code error;
-    fs::create_directory(folder, error);
-    for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error)) {
+    for (fs::recursive_directory_iterator entry(folder, fs::directory_options::skip_permission_denied, error), end;
+         !error && entry != end; entry.increment(error)) {
         std::error_code fileError;
-        if (!fs::is_regular_file(entry->symlink_status(fileError)) || fileError) continue;
+        const auto attrs = GetFileAttributesW(entry->path().c_str());
+        if (!subfolders || attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+            entry.disable_recursion_pending();
+        if (attrs == INVALID_FILE_ATTRIBUTES || !fs::is_regular_file(entry->symlink_status(fileError)) || fileError)
+            continue;
         const auto extension = entry->path().extension();
         if (!_wcsicmp(extension.c_str(), L".mp3") || !_wcsicmp(extension.c_str(), L".wav") ||
             !_wcsicmp(extension.c_str(), L".m4a") || !_wcsicmp(extension.c_str(), L".mp4") ||
-            !_wcsicmp(extension.c_str(), L".flac"))
+            !_wcsicmp(extension.c_str(), L".flac") || !_wcsicmp(extension.c_str(), L".aac") ||
+            !_wcsicmp(extension.c_str(), L".wma"))
             tracks.push_back(entry->path());
     }
     std::sort(tracks.begin(), tracks.end());
@@ -145,14 +187,18 @@ std::vector<fs::path> readPlaylist(const fs::path& folder, const std::vector<fs:
         if (start == std::string::npos || line[start] == '#') continue;
         const auto end = line.find_last_not_of(" \t\r");
         const auto entry = line.substr(start, end - start + 1);
-        if (entry.find_first_of("\\/:") != std::string::npos || entry.find('\0') != std::string::npos) continue;
+        if (entry.find(':') != std::string::npos || entry.find('\0') != std::string::npos) continue;
         const auto length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entry.data(),
                                                static_cast<int>(entry.size()), nullptr, 0);
         if (length <= 0) continue;
         std::wstring filename(length, L'\0');
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entry.data(),
                                  static_cast<int>(entry.size()), filename.data(), length)) continue;
-        const auto path = folder / filename;
+        auto relative = fs::path(filename).make_preferred();
+        if (relative.has_root_path() || std::any_of(relative.begin(), relative.end(), [](const fs::path& part) {
+            return part == L"..";
+        })) continue;
+        const auto path = folder / relative.lexically_normal();
         const auto match = std::lower_bound(sorted.begin(), sorted.end(), path, byFilename);
         if (match != sorted.end() && !byFilename(path, *match)) tracks.push_back(*match);
     }
@@ -295,18 +341,24 @@ struct VoiceCloser {
 
 int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std::wstring& directory, RadioSource selected) {
     const auto root = fs::path(directory);
-    const auto folder = selected == RadioSource::YouTube ? root / L"Music Sources" / L"YouTube" :
-                        selected == RadioSource::Plex ? root / L"Music Sources" / L"Plex" : root / L"User Music";
-    std::error_code createError;
-    fs::create_directories(folder, createError);
-    auto library = scanFolder(folder);
     const bool imported = selected != RadioSource::Local;
+    const auto settings = directory + L"SpotifyRadio.ini";
+    const auto customFolder = imported ? fs::path{} : configuredFolder(settings);
+    const auto folder = selected == RadioSource::YouTube ? root / L"Music Sources" / L"YouTube" :
+                        selected == RadioSource::Plex ? root / L"Music Sources" / L"Plex" :
+                        customFolder.empty() ? root / L"User Music" : customFolder;
+    const bool subfolders = !imported &&
+        GetPrivateProfileIntW(L"Radio", L"IncludeSubfolders", 0, settings.c_str()) == 1;
+    if (customFolder.empty()) {
+        std::error_code createError;
+        fs::create_directories(folder, createError);
+    }
+    auto library = scanFolder(folder, subfolders);
     if (library.empty() && !imported) {
-        std::printf("Local Radio: put MP3, WAV, MP4, M4A or FLAC files in User Music.\n");
+        std::printf("Local Radio: no supported audio files found in the selected folder.\n");
     }
     auto tracks = readPlaylist(folder, library);
     bool usePlaylist = imported || !tracks.empty();
-    const auto settings = directory + L"SpotifyRadio.ini";
     PlaybackMapping commands(pid, false);
     auto* controls = commands.get();
     bool shuffle = controls ? readControl(controls->shuffle) != 0
@@ -361,7 +413,7 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
         const bool shuffleChanged = controls && shuffle != (readControl(controls->shuffle) != 0);
         if (now >= scanAt || shuffleChanged) {
             scanAt = now + 2000;
-            auto scanned = scanFolder(folder);
+            auto scanned = scanFolder(folder, subfolders);
             auto order = readPlaylist(folder, scanned);
             if (shuffleChanged || scanned != library || order != playlist) {
                 if (controls) shuffle = readControl(controls->shuffle) != 0;

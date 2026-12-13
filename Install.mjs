@@ -9,7 +9,7 @@ import { reencodeChunk } from './tools/reencode-chunk.mjs';
 import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.7.0';
+const version = '1.8.0';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
 const asiPlugin = 'zSpotifyRadioTrial.asi';
@@ -182,6 +182,15 @@ function radioSettings(mods, section = 'Radio', key = 'Source') {
     const normalized = value?.toLowerCase();
     const source = ['Local', 'YouTube', 'Plex'].find(name => name.toLowerCase() === normalized) ?? 'Spotify';
     return {file, text, encoding, bom, header, start, end, body, entry, value: normalized, source};
+}
+
+function musicDirectory(mods) {
+    const encoded = radioSettings(mods, 'Radio', 'MusicFolderUtf8').value;
+    if (encoded && /^(?:[0-9a-f]{2})+$/.test(encoded)) {
+        const folder = Buffer.from(encoded, 'hex').toString('utf8');
+        if (path.isAbsolute(folder) && !/[\x00-\x1f]/.test(folder)) return folder;
+    }
+    return path.join(mods, 'User Music');
 }
 
 function saveRadioSetting(mods, section, key, value) {
@@ -478,7 +487,7 @@ async function main() {
         console.log([
             'Spotify Radio Bridge ' + version,
             'Usage: SpotifyRadio.cmd <command> "<launcher directory>" ["<game directory>"]',
-            '  install, update, uninstall       Manage the mod (close Jaxe first)',
+            '  install, update, uninstall       Manage the mod (close the game and launcher first)',
             '  status, diagnose                 Show paths or shareable diagnostics',
             '  source-local, source-spotify     Choose the radio source',
             '  source-youtube, source-plex      Choose an imported music library at startup',
@@ -487,6 +496,9 @@ async function main() {
             '  prepare-vise "<output directory>"  Download and verify the official VISE installer',
             '  output-direct, output-auto       Choose Spotify output behavior',
             '  shuffle-on, shuffle-off          Shuffle tracks when there is no playlist',
+            '  music-folder "<launcher directory>" "<music directory>"  Set the local library',
+            '  music-folder-default             Use the installed User Music directory',
+            '  subfolders-on, subfolders-off    Include folders inside the local library',
             '  scan-audio, audio, verify-audio   Inspect, confirm or preview spatial audio',
             '  --version                        Print the package version',
         ].join('\n'));
@@ -501,7 +513,8 @@ async function main() {
     assert(args.length <= 3, 'Too many arguments. Run SpotifyRadio.cmd --help.');
     assert(['install', 'update', 'audio', 'verify-audio', 'scan-audio', 'uninstall', 'status', 'diagnose',
         'source-local', 'source-spotify', 'source-youtube', 'source-plex', 'import-youtube', 'import-plex',
-        'output-direct', 'output-auto', 'shuffle-on', 'shuffle-off'].includes(action),
+        'output-direct', 'output-auto', 'shuffle-on', 'shuffle-off', 'music-folder', 'music-folder-default',
+        'subfolders-on', 'subfolders-off'].includes(action),
         'Unknown command. Run SpotifyRadio.cmd --help.');
     const {root, mods, journal} = installationLayout(hostArg);
     assert(hostExecutables.some(name => exists(path.join(root, name)) || exists(path.join(root, 'bin', name))),
@@ -529,6 +542,8 @@ async function main() {
             filesPresent: [runnerPlugin(root), ...helpers, configFile].every(name => exists(path.join(mods, name))),
             spotifyOutput: radioSettings(mods, 'AudioRouting', 'Playback').value === 'direct' ? 'Direct' : 'Auto',
             shuffle: radioSettings(mods, 'Radio', 'Shuffle').value === '1',
+            musicFolder: musicDirectory(mods),
+            subfolders: radioSettings(mods, 'Radio', 'IncludeSubfolders').value === '1',
         }));
         return;
     }
@@ -613,6 +628,23 @@ function modsDisabled(ini) {
 async function change(action, root, mods, journal, gameArg, game) {
     console.log('@stage:checks');
 
+    if (action === 'music-folder' || action === 'music-folder-default') {
+        assert(exists(journal), 'Install Spotify Radio first.');
+        let encoded = '';
+        if (action === 'music-folder') {
+            assert(gameArg && !/[\x00-\x1f]/.test(gameArg), 'Specify an existing music directory.');
+            const folder = fs.realpathSync(path.resolve(gameArg));
+            assert(fs.statSync(folder).isDirectory(), 'Specify an existing music directory.');
+            if (folder.toLowerCase() !== path.join(mods, 'User Music').toLowerCase()) {
+                encoded = Buffer.from(folder, 'utf8').toString('hex');
+                assert(encoded.length < 65535, 'The path to the music directory is too long.');
+            }
+        }
+        saveRadioSetting(mods, 'Radio', 'MusicFolderUtf8', encoded);
+        console.log('Local Radio directory saved. Start the game to use it.');
+        return;
+    }
+
     const option = {
         'source-local': ['Radio', 'Source', 'Local'],
         'source-spotify': ['Radio', 'Source', 'Spotify'],
@@ -622,11 +654,13 @@ async function change(action, root, mods, journal, gameArg, game) {
         'output-auto': ['AudioRouting', 'Playback', 'Auto'],
         'shuffle-on': ['Radio', 'Shuffle', '1'],
         'shuffle-off': ['Radio', 'Shuffle', '0'],
+        'subfolders-on': ['Radio', 'IncludeSubfolders', '1'],
+        'subfolders-off': ['Radio', 'IncludeSubfolders', '0'],
     }[action];
     if (option) {
         assert(exists(journal), 'Install Spotify Radio first.');
         saveRadioSetting(mods, ...option);
-        console.log(option[1] + ' = ' + option[2] + '. Restart Jaxe to apply.');
+        console.log(option[1] + ' = ' + option[2] + '. Start the game to apply.');
         return;
     }
 

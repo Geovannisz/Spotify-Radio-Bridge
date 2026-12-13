@@ -68,6 +68,8 @@ constexpr uint64_t carriedEntityNative = 0xB0D3D66927F932D5ull;
 constexpr uint64_t nameNative = 0xFB9357464D7135EAull;
 constexpr uint64_t retuningNative = 0xB5DEB19A5EAE58C6ull;
 constexpr uint64_t pedNative = 0x6471F11FF69D8A77ull;
+// PED::IS_PED_ON_FOOT, also used by upstream v2.0.1 on this game image.
+constexpr uint64_t onFootNative = 0x4C80A64DFE011982ull;
 constexpr uint64_t seatedNative = 0x124601077D955A79ull;
 
 template <class T>
@@ -545,6 +547,8 @@ void trial() {
         GetPrivateProfileStringW(L"Radio", L"Source", L"Spotify", source, ARRAYSIZE(source), settings.c_str());
     }
     const auto startupSource = sourceFromName(source);
+    const bool stationNotices = GetPrivateProfileIntW(L"UI", L"StationNotifications", 1, settings.c_str()) != 0;
+    const bool trackNotices = GetPrivateProfileIntW(L"UI", L"TrackNotifications", 1, settings.c_str()) != 0;
     metadata_preview::stationLabel = stationLabel(startupSource);
     vehicle_position::Emitter emitter;
     vehicle_position::PortableEmitter portableEmitter;
@@ -569,6 +573,7 @@ void trial() {
     bool lastPowerSuppressed = false;
     const bool canCheckVehiclePower = vehicleRadioPowerSupported(base);
     const bool canCheckPlayerReceiver = playerReceiverSupported(base);
+    const bool canCheckOnFoot = nativeExists(onFootNative) != FALSE;
     // PED::_GET_FIRST_ENTITY_PED_IS_CARRYING takes and returns a two-cell entity handle.
     constexpr uint8_t carryEntry[]{0x56,0x57,0x48,0x83,0xec,0x38,0x83,0x79,0x10,0x00,0x48,0x89,0xce};
     const bool canCheckCarried = nativeExists(carriedEntityNative) && matches(base + 0x4bcad20, carryEntry);
@@ -680,7 +685,10 @@ void trial() {
         EntryRadioSample sample;
         const bool retuning = (call(retuningNative) & 0xff) != 0;
         const bool personalSelected = !seated && selected && canCheckPlayerReceiver;
+        const auto ped = !seated && (personalSelected || canCheckCarried || canFindWorldRadios)
+            ? vehicle_position::call<vehicle_position::Entity>(pedNative) : vehicle_position::Entity{};
         const bool personal = personalSelected && !retuning &&
+            (!canCheckOnFoot || (ped && (vehicle_position::call<uint32_t>(onFootNative, ped.a, ped.b) & 0xff))) &&
             (vehicle_position::call<uint32_t>(playerRadioStartedNative, 1ull) & 1) != 0;
         if (personal != wasPersonal) {
             logLine(personal ? "[RadioSpatial] Personal radio receiver active." :
@@ -694,37 +702,34 @@ void trial() {
             }, readCamera);
         bool heldRadio = false;
         bool placedRadio = false;
-        if ((canCheckCarried || canFindWorldRadios) && !seated && !personal) {
-            const auto ped = vehicle_position::call<vehicle_position::Entity>(pedNative);
-            if (ped) {
-                const auto carried = canCheckCarried
-                    ? vehicle_position::call<vehicle_position::Entity>(carriedEntityNative, ped.a, ped.b)
-                    : vehicle_position::Entity{};
-                const auto portableGain = portableEmitter.update(carried, ped, radioRange, heldRadio,
-                    [&](const auto& prop, bool& playing) {
-                        if (canFindWorldRadios) {
-                            const bool tuned = vehicle_position::call<uint32_t>(world_radio::getEntityType,
-                                prop.a, prop.b) == world_radio::objectType && world_radio::tuned(prop, spotifyKey);
-                            playing = tuned && world_radio::powered(prop);
-                            return tuned;
-                        }
-                        EntryRadioSample propSample;
-                        bool off = false, power = false;
-                        playing = spotifyReceiverOn(base, prop, off, false, false, false, power, propSample, true);
-                        return propSample.spotifyReceiver;
-                    }, readCamera, readRadioVolume);
-                if (portableGain.left > 0 || portableGain.right > 0) {
-                    gain = {(std::max)(gain.left, portableGain.left), (std::max)(gain.right, portableGain.right)};
-                    receiverOff = false;
-                    placedRadio = !heldRadio;
-                }
-                if (canFindWorldRadios && !heldRadio && !placedRadio) {
-                    const auto sceneGain = worldReceiver.update(ped, carried, spotifyKey, radioRange, readCamera, readRadioVolume);
-                    if (sceneGain.left > 0 || sceneGain.right > 0) {
-                        gain = {(std::max)(gain.left, sceneGain.left), (std::max)(gain.right, sceneGain.right)};
-                        receiverOff = false;
-                        placedRadio = true;
+        if (ped && (canCheckCarried || canFindWorldRadios) && !personal) {
+            const auto carried = canCheckCarried
+                ? vehicle_position::call<vehicle_position::Entity>(carriedEntityNative, ped.a, ped.b)
+                : vehicle_position::Entity{};
+            const auto portableGain = portableEmitter.update(carried, ped, radioRange, heldRadio,
+                [&](const auto& prop, bool& playing) {
+                    if (canFindWorldRadios) {
+                        const bool tuned = vehicle_position::call<uint32_t>(world_radio::getEntityType,
+                            prop.a, prop.b) == world_radio::objectType && world_radio::tuned(prop, spotifyKey);
+                        playing = tuned && world_radio::powered(prop);
+                        return tuned;
                     }
+                    EntryRadioSample propSample;
+                    bool off = false, power = false;
+                    playing = spotifyReceiverOn(base, prop, off, false, false, false, power, propSample, true);
+                    return propSample.spotifyReceiver;
+                }, readCamera, readRadioVolume);
+            if (portableGain.left > 0 || portableGain.right > 0) {
+                gain = {(std::max)(gain.left, portableGain.left), (std::max)(gain.right, portableGain.right)};
+                receiverOff = false;
+                placedRadio = !heldRadio;
+            }
+            if (canFindWorldRadios && !heldRadio && !placedRadio) {
+                const auto sceneGain = worldReceiver.update(ped, carried, spotifyKey, radioRange, readCamera, readRadioVolume);
+                if (sceneGain.left > 0 || sceneGain.right > 0) {
+                    gain = {(std::max)(gain.left, sceneGain.left), (std::max)(gain.right, sceneGain.right)};
+                    receiverOff = false;
+                    placedRadio = true;
                 }
             }
         }
@@ -787,12 +792,12 @@ void trial() {
             const LONG stationState = (audible ? 1 : 0) | (playerListening ? 2 : 0);
             InterlockedExchange(&bridge->active, stationState);
             InterlockedExchange64(&bridge->tick, static_cast<LONG64>(GetTickCount64()));
-            if (audible) showNowPlaying(*bridge, label, displayedSequence);
+            if (audible && trackNotices) showNowPlaying(*bridge, label, displayedSequence);
             else if (!selected) displayedSequence = 0;
         }
         if (selected && !wasSelected) {
             logLine("[RadioTrial] Confirmed selection: spotify_radio.");
-            showNotification(label);
+            if (stationNotices) showNotification(label);
         } else if (!selected && wasSelected) {
             logLine("[RadioTrial] Left spotify_radio.");
         }

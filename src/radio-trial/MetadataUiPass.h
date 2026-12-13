@@ -8,18 +8,19 @@ std::atomic<LONG> pendingSequence{0};
 void queueTrackChange(const DesktopBridge& bridge, bool enabled) {
     static LONG lastSequence = 0;
     static bool wasEnabled = false;
-    const bool stayedEnabled = enabled && wasEnabled;
+    static ULONGLONG nextCheck = 0;
+    const bool entering = enabled && !wasEnabled;
     wasEnabled = enabled;
-    if (!stayedEnabled) pendingSequence.store(0, std::memory_order_relaxed);
-
+    if (!enabled) {
+        pendingSequence.store(0, std::memory_order_release);
+        return;
+    }
     const LONG sequence = bridge.sequence;
-    if (!sequence || (sequence & 1) || sequence == lastSequence) return;
-    const bool queued = stayedEnabled && lastSequence;
-    char message[120]{};
-    std::snprintf(message, sizeof(message), "[SpotifyMetadataDiag] Bridge seq=%ld selectedAndOn=%d layoutQueued=%d",
-        sequence, enabled, queued);
-    logLine(message);
-    if (queued) pendingSequence.store(sequence, std::memory_order_release);
+    if (!sequence || (sequence & 1)) return;
+    const auto now = GetTickCount64();
+    if (!entering && sequence == lastSequence && now < nextCheck) return;
+    nextCheck = now + 500;
+    pendingSequence.store(sequence, std::memory_order_release);
     lastSequence = sequence;
 }
 
@@ -32,6 +33,18 @@ uintptr_t liveText(uintptr_t registry, uint32_t count, uint32_t index, uint32_t 
         !read(widget + 0x134, name) || name != expectedName ||
         !read(widget + 0x130, actualIndex) || actualIndex != index) return 0;
     return widget;
+}
+
+uintptr_t resolveTrackField(uintptr_t registry, uint32_t count, std::atomic<uint32_t>& index, uint32_t name) {
+    if (const auto widget = liveText(registry, count, index.load(std::memory_order_relaxed), name)) return widget;
+    if (count > 512) return 0;
+    for (uint32_t slot = 0; slot < count; ++slot) {
+        if (const auto widget = liveText(registry, count, slot, name)) {
+            index.store(slot, std::memory_order_relaxed);
+            return widget;
+        }
+    }
+    return 0;
 }
 
 void refreshTrack(uintptr_t context, LONG sequence) {
@@ -47,8 +60,12 @@ void refreshTrack(uintptr_t context, LONG sequence) {
         traceUi(UiEvent::LayoutLabel, sequence, label ? "layout label differs" : "layout label unresolved");
         return;
     }
-    const auto title = liveText(registry, count, titleIndex.load(std::memory_order_relaxed), songTitle);
-    const auto artist = liveText(registry, count, artistIndex.load(std::memory_order_relaxed), artistName);
+    // Only consume refresh requests in the custom station's own layout.
+    LONG expected = sequence;
+    if (receiverOff.load(std::memory_order_relaxed) ||
+        !pendingSequence.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) return;
+    const auto title = resolveTrackField(registry, count, titleIndex, songTitle);
+    const auto artist = resolveTrackField(registry, count, artistIndex, artistName);
     uint32_t style = 0;
     if (!title || !artist || !read(title + 0x12c, style) || style == radioOffStyle) {
         traceUi(UiEvent::LayoutWidgets, sequence, "layout missing text widgets or radio off");
@@ -60,16 +77,11 @@ void refreshTrack(uintptr_t context, LONG sequence) {
         traceUi(UiEvent::LayoutMetadata, sequence, "layout bridge snapshot unavailable");
         return;
     }
-    LONG expected = sequence;
-    if (receiverOff.load(std::memory_order_relaxed) ||
-        !pendingSequence.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) return;
+    if (receiverOff.load(std::memory_order_relaxed)) return;
     applyText(label, stationLabel.load(std::memory_order_relaxed));
     applyText(title, titleValue);
     applyText(artist, artistValue);
-    char message[128]{};
-    std::snprintf(message, sizeof(message), "[SpotifyMetadataPreview] Track change seq=%ld title=%d artist=%d.",
-        sequence, rawEquals(title, titleValue), rawEquals(artist, artistValue));
-    logLine(message);
+    traceUi(UiEvent::LayoutApplied, sequence, "native layout metadata refreshed");
 }
 
 void layoutPass(uintptr_t context) {

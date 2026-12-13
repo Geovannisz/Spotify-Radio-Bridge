@@ -2,17 +2,17 @@
 
 Play Spotify Desktop, your own music files, or imported YouTube and Plex playlists through the WKTT radio slot on supported Windows launchers. Use the same station in a vehicle, on a supported personal receiver, or on a portable radio you pick up or find in the world.
 
-**[Download v1.7.0](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.7.0)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
+**[Download v1.8.0](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.8.0)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
 
 | Download | Use it for |
 | --- | --- |
-| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.7.0/SpotifyRadioBridgeSetup-v1.7.0.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
-| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.7.0/SpotifyRadioBridgeCLI-v1.7.0.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
+| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.8.0/SpotifyRadioBridgeSetup-v1.8.0.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
+| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.8.0/SpotifyRadioBridgeCLI-v1.8.0.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
 
 ## Install or update
 
 1. Close the game and its launcher. Wait for the radio helpers to exit.
-2. Run **SpotifyRadioBridgeSetup-v1.7.0.exe**. Setup opens in English. Choose another language from the upper-right menu.
+2. Run **SpotifyRadioBridgeSetup-v1.8.0.exe**. Setup opens in English. Choose another language from the upper-right menu.
 3. Review the directories detected by setup. Use **Browse** if either path is missing or points to a different installation.
 
    | Setup field | Directory to select |
@@ -30,7 +30,7 @@ Setup verifies the game resources it patches and stops if they belong to an unkn
 | Source | Setup | Playback |
 | --- | --- | --- |
 | **Spotify Radio** | Sign in to Spotify Desktop and pick a track or playlist once. Select **This computer** in Spotify. | Tuning in opens Spotify Desktop if needed and resumes the queue. |
-| **Local Radio** | Choose **Use Local Radio**, click **Open User Music folder**, and add your tracks. | MP3, WAV, FLAC and unprotected M4A or MP4 audio. Spotify is optional. |
+| **Local Radio** | Choose **Use Local Radio** and select an existing library or open the default music folder. | MP3, WAV, FLAC, AAC, WMA and unprotected M4A or MP4 audio. Availability depends on the Windows codecs. |
 | **YouTube library** | Import an authorized video or playlist with the [CLI](#youtube-and-plex-libraries). | Plays imported files from disk. |
 | **Plex library** | Import a music playlist from your Plex Media Server with the [CLI](#youtube-and-plex-libraries). | Plays imported files from disk. |
 
@@ -38,15 +38,15 @@ Press **Ctrl+Shift+O** while the game is focused to switch sources without resta
 
 ### Local Radio
 
-Copy supported files directly into **User Music**. The station scans for changes while the game is running and can show title and artist tags when Windows exposes them. It uses the filename as a fallback.
+Select **Choose music folder** to use your existing library in place. **Open music folder** opens that library or the default **User Music** directory. Enable **Include subfolders** to scan album directories. The station scans for changes during play and uses the filename when Windows supplies no track tags. [Supported Media Foundation formats](https://learn.microsoft.com/en-us/windows/win32/medfound/supported-media-formats-in-media-foundation)
 
 - **File order** plays supported tracks in filename order. Turn on **Shuffle** in setup or in the radio panel for a shuffled library.
-- **Playlist order** uses a valid UTF-8 `playlist.m3u8` in **User Music**. A valid custom playlist takes priority over shuffle. Each line names a track in the same directory, with its extension.
+- **Playlist order** uses a UTF-8 `playlist.m3u8` at the root of the selected library. A valid custom playlist takes priority over shuffle. Paths can point to tracks inside included subfolders.
 
   ```text
   #EXTM3U
   Night Drive.flac
-  Sunday Morning.mp3
+  Album/Sunday Morning.mp3
   ```
 
   In Notepad, save the file as **All files** with **UTF-8** encoding to keep the `.m3u8` extension.
@@ -149,6 +149,8 @@ Use `update` on an existing installation. If setup cannot locate the game resour
 | Action | Command |
 | --- | --- |
 | Choose a startup source | `SpotifyRadio.cmd source-local "%RADIO_LAUNCHER_DIR%"` (also `source-spotify`, `source-youtube`, and `source-plex`) |
+| Use an existing music library | `SpotifyRadio.cmd music-folder "%RADIO_LAUNCHER_DIR%" "D:\Your Music Library"` (use `music-folder-default` to reset) |
+| Include album folders | `SpotifyRadio.cmd subfolders-on "%RADIO_LAUNCHER_DIR%"` (use `subfolders-off` for the top level only) |
 | Set Spotify output | `SpotifyRadio.cmd output-auto "%RADIO_LAUNCHER_DIR%"` (or `output-direct`) |
 | Export a diagnostics report | `SpotifyRadio.cmd diagnose "%RADIO_LAUNCHER_DIR%" > radio-diagnostics.json` |
 | Uninstall | `SpotifyRadio.cmd uninstall "%RADIO_LAUNCHER_DIR%"` |
@@ -175,8 +177,10 @@ Close the game, wait for the helpers, and choose **Uninstall**. Setup keeps your
 
 Install Visual Studio 2022 Build Tools with Desktop C++ x64, a Windows SDK with `Windows.winmd`, .NET Framework 4.x, and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`. The build checks the desktop bridge, playback panel, audio DSP and installer languages. [Installer verification](installer/README.md) exercises installation against disposable copies of the game resources.
 
-The release includes `SHA256SUMS-v1.7.0.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.7.0.exe` in PowerShell, or point the command at the CLI ZIP.
+The release includes `SHA256SUMS-v1.8.0.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.8.0.exe` in PowerShell, or point the command at the CLI ZIP.
 
 ## Credits and license
 
 Forked from Alex Guale Muñoz's [LARP-SpotifyRadio](https://github.com/alexguale0508/LARP-SpotifyRadio), adapted for [Jaxe](https://github.com/JaxeMaster/Jaxe) and [ViceHook](https://github.com/0x000NULL/vicehook). [GPL-3.0-or-later](LICENSE).
+
+The local library options and metadata refresh build on ideas in [LARP-SpotifyRadio v2.0.1](https://github.com/alexguale0508/LARP-SpotifyRadio/releases/tag/v2.0.1), including the work credited to Yannam-Builds and SardineCat. [Upstream credits](https://github.com/alexguale0508/LARP-SpotifyRadio/blob/v2.0.1/CREDITS.md)

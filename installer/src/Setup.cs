@@ -17,9 +17,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyProduct("Spotify Radio Bridge Installer")]
 [assembly: AssemblyTitle("Spotify Radio Bridge Installer")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
-[assembly: AssemblyInformationalVersion("1.7.0")]
+[assembly: AssemblyVersion("1.8.0.0")]
+[assembly: AssemblyFileVersion("1.8.0.0")]
+[assembly: AssemblyInformationalVersion("1.8.0")]
 
 sealed class Engine : IDisposable
 {
@@ -132,6 +132,8 @@ sealed class Layout
     public bool viceHook { get; set; }
     public bool modsEnabled { get; set; }
     public bool shuffle { get; set; }
+    public bool subfolders { get; set; }
+    public string musicFolder { get; set; }
     public string spotifyOutput { get; set; }
 }
 
@@ -153,8 +155,9 @@ sealed class Setup : Form
     readonly Button browse = new Button(), browseGame = new Button(), detect = new Button(),
         install = new Button(), update = new Button(), uninstall = new Button(),
         mixer = new Button(), confirm = new Button(), verify = new Button(), setupAudio = new Button(),
-        diagnose = new Button(), useSpotify = new Button(), useLocal = new Button(), openMusic = new Button();
-    readonly CheckBox directOutput = new CheckBox(), shuffleMusic = new CheckBox();
+        diagnose = new Button(), useSpotify = new Button(), useLocal = new Button(), openMusic = new Button(),
+        chooseMusic = new Button();
+    readonly CheckBox directOutput = new CheckBox(), shuffleMusic = new CheckBox(), subfolders = new CheckBox();
     readonly ProgressBar progress = new ProgressBar();
     readonly LinkLabel legal = new LinkLabel();
     readonly System.Windows.Forms.Timer refresh = new System.Windows.Forms.Timer();
@@ -299,7 +302,7 @@ sealed class Setup : Form
         Add(body, Caption(subtitle, "", 10, Green), 32);
         Add(body, Caption(rootLabel, "", 11, Foreground), 32);
         foreach (var button in new[]{browse, browseGame, detect, update, uninstall, mixer, confirm, verify,
-                setupAudio, diagnose, useSpotify, useLocal, openMusic}) Style(button, false);
+                setupAudio, diagnose, useSpotify, useLocal, openMusic, chooseMusic}) Style(button, false);
         Style(install, true);
         Field(root);
         Field(game);
@@ -324,12 +327,12 @@ sealed class Setup : Form
         Add(body, Row(install, update, uninstall), 45);
 
         Add(body, Caption(sourceTitle, "", 11, Foreground), 27);
-        Add(body, Row(useSpotify, useLocal, openMusic), 45);
-        foreach (var option in new[]{directOutput, shuffleMusic}) {
+        Add(body, Row(useSpotify, useLocal, chooseMusic, openMusic), 45);
+        foreach (var option in new[]{directOutput, shuffleMusic, subfolders}) {
             option.AutoSize = true;
             option.Margin = new Padding(0, 4, 18, 2);
         }
-        var options = Row(directOutput, shuffleMusic);
+        var options = Row(directOutput, shuffleMusic, subfolders);
         options.WrapContents = true;
         Add(body, options, 35);
 
@@ -376,8 +379,14 @@ sealed class Setup : Form
         useSpotify.Click += async (sender, e) => await Operate("source-spotify");
         useLocal.Click += async (sender, e) => await Operate("source-local");
         openMusic.Click += (sender, e) => OpenMusicFolder();
+        chooseMusic.Click += async (sender, e) => {
+            if (busy || layout == null || !layout.installed) return;
+            var selected = Browse(layout.musicFolder);
+            if (selected != null) await Operate("music-folder", selected);
+        };
         directOutput.Click += async (sender, e) => await Operate(directOutput.Checked ? "output-direct" : "output-auto");
         shuffleMusic.Click += async (sender, e) => await Operate(shuffleMusic.Checked ? "shuffle-on" : "shuffle-off");
+        subfolders.Click += async (sender, e) => await Operate(subfolders.Checked ? "subfolders-on" : "subfolders-off");
         mixer.Click += (sender, e) => {
             try { Process.Start("ms-settings:apps-volume"); }
             catch (Exception error) { ShowError(error); }
@@ -402,9 +411,11 @@ sealed class Setup : Form
         uninstall.Text = T("Uninstall");
         useSpotify.Text = T("Use Spotify");
         useLocal.Text = T("Use Local Radio");
-        openMusic.Text = T("Open User Music folder");
+        openMusic.Text = T("Open music folder");
+        chooseMusic.Text = T("Choose music folder");
         directOutput.Text = T("Use Spotify's normal output");
         shuffleMusic.Text = T("Shuffle Local Radio");
+        subfolders.Text = T("Include subfolders");
         audioTitle.Text = T("Spotify audio");
         audioGuide.Text = T("Tune to Spotify Radio to open Spotify and resume playback. A silent alternate output enables spatial audio.");
         setupAudio.Text = T("Set up audio");
@@ -428,15 +439,17 @@ sealed class Setup : Form
         install.Enabled = ready && !layout.installed;
         update.Enabled = ready && layout.installed;
         uninstall.Enabled = ready && layout.installed;
-        openMusic.Enabled = ready && layout.installed;
+        openMusic.Enabled = chooseMusic.Enabled = ready && layout.installed;
         bool local = layout != null && Same(layout.source, "Local");
         bool forcedDirect = layout != null && Same(layout.spotifyOutput, "Direct");
-        useSpotify.Enabled = openMusic.Enabled && local;
+        useSpotify.Enabled = openMusic.Enabled && !Same(layout.source, "Spotify");
         useLocal.Enabled = openMusic.Enabled && !local;
         directOutput.Enabled = openMusic.Enabled && !local;
         shuffleMusic.Enabled = openMusic.Enabled && local;
+        subfolders.Enabled = openMusic.Enabled;
         directOutput.Checked = forcedDirect;
         shuffleMusic.Checked = layout != null && layout.shuffle;
+        subfolders.Checked = layout != null && layout.subfolders;
         sourceTitle.Text = layout != null && layout.installed
             ? String.Format(T("Music source: {0}"), local ? "Local Radio" : layout.source ?? "Spotify")
             : T("Music source");
@@ -468,8 +481,9 @@ sealed class Setup : Form
     {
         if (busy || layout == null || !layout.installed) return;
         try {
-            string folder = Path.Combine(layout.mods, "User Music");
-            Directory.CreateDirectory(folder);
+            string defaultFolder = Path.Combine(layout.mods, "User Music");
+            string folder = String.IsNullOrEmpty(layout.musicFolder) ? defaultFolder : layout.musicFolder;
+            if (Same(folder, defaultFolder)) Directory.CreateDirectory(folder);
             Process.Start(new ProcessStartInfo(folder) {UseShellExecute = true});
         } catch (Exception error) { ShowError(error); }
     }
@@ -670,7 +684,7 @@ sealed class Setup : Form
             : T("ViceHook will be installed");
     }
 
-    async Task Operate(string action)
+    async Task Operate(string action, string argument = null)
     {
         if (busy || layout == null) return;
         if (action == "uninstall" && MessageBox.Show(this,
@@ -680,12 +694,12 @@ sealed class Setup : Form
             T("Confirm only if Spotify is playing on a separate output that you cannot physically hear."),
             confirm.Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         string selected = layout.root;
-        string gameFolder = action == "install" ? game.Text.Trim() : null;
+        string option = action == "install" ? game.Text.Trim() : argument;
         Begin(T("Preparing…"));
         bool previewStarted = action == "verify-audio";
         if (action == "audio" || previewStarted) lastPreview = null;
         try {
-            string result = await Task.Run(() => engine.Run(action, selected, gameFolder,
+            string result = await Task.Run(() => engine.Run(action, selected, option,
                 stage => BeginInvoke((Action)(() => ShowStage(stage)))));
             if (action == "audio") {
                 previewStarted = true;
@@ -706,6 +720,9 @@ sealed class Setup : Form
                 case "output-auto":
                 case "shuffle-on":
                 case "shuffle-off":
+                case "music-folder":
+                case "subfolders-on":
+                case "subfolders-off":
                     status.Text = T("Setting saved. Open Jaxe to use it.");
                     break;
                 default:
@@ -862,7 +879,9 @@ sealed class Setup : Form
                 if (form.install.Text != messages["Install"] || form.locale != LocaleIds[index] ||
                     form.useLocal.Text != messages["Use Local Radio"] ||
                     form.useSpotify.Text != messages["Use Spotify"] ||
-                    form.openMusic.Text != messages["Open User Music folder"]) return 16;
+                    form.openMusic.Text != messages["Open music folder"] ||
+                    form.chooseMusic.Text != messages["Choose music folder"] ||
+                    form.subfolders.Text != messages["Include subfolders"]) return 16;
             }
             if (form.useLocal.Enabled || form.useSpotify.Enabled || form.openMusic.Enabled) return 17;
             string rootFolder = Path.GetTempPath();

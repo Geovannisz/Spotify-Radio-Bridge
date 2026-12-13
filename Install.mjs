@@ -9,7 +9,7 @@ import { reencodeChunk } from './tools/reencode-chunk.mjs';
 import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.9.0';
+const version = '1.9.1';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
 const asiPlugin = 'zSpotifyRadioTrial.asi';
@@ -193,10 +193,8 @@ function musicDirectory(mods) {
     return path.join(mods, 'User Music');
 }
 
-function saveRadioSetting(mods, section, key, value) {
-    const settings = radioSettings(mods, section, key);
-    assert(exists(settings.file), 'SpotifyRadio.ini is missing. Run Update / Repair first.');
-    const {file, text, encoding, bom, header, start, end, body, entry} = settings;
+function editRadioSetting(settings, section, key, value) {
+    const {text, encoding, bom, header, start, end, body, entry} = settings;
     assert(!text.includes('\0'), 'SpotifyRadio.ini uses an unsupported character encoding.');
     const newline = /\r?\n/.exec(text)?.[0] ?? '\r\n';
     const prefix = text.slice(0, start);
@@ -205,11 +203,19 @@ function saveRadioSetting(mods, section, key, value) {
     const updated = entry
         ? prefix + body.slice(0, entry.index) + setting + body.slice(entry.index + entry[0].length) + text.slice(end)
         : prefix + separator + (header ? '' : '[' + section + ']' + newline) + setting + newline + text.slice(start);
-    if (text === updated) return;
+    return text === updated ? null : Buffer.concat([bom, Buffer.from(updated, encoding)]);
+}
+
+function saveRadioSetting(mods, section, key, value) {
+    const settings = radioSettings(mods, section, key);
+    const {file} = settings;
+    assert(exists(file), 'SpotifyRadio.ini is missing. Run Update / Repair first.');
+    const updated = editRadioSetting(settings, section, key, value);
+    if (!updated) return;
     const stage = fs.mkdtempSync(path.join(mods, '.spotify-radio-source-'));
     const temporary = path.join(stage, 'SpotifyRadio.ini');
     try {
-        fs.writeFileSync(temporary, Buffer.concat([bom, Buffer.from(updated, encoding)]));
+        fs.writeFileSync(temporary, updated);
         fs.renameSync(temporary, file);
     } finally {
         if (exists(temporary)) fs.unlinkSync(temporary);
@@ -389,7 +395,10 @@ async function update(root, mods, journal, modsSource, gameArg) {
     const settings = 'SpotifyRadio.ini';
     const installedSettings = path.join(mods, settings);
     const targetSettings = path.join(destinationMods, settings);
-    const outgoing = [...pluginNames, ...helpers, ...(migrating ? [settings] : [])]
+    const priorNotice = radioSettings(mods, 'UI', 'TrackNotifications');
+    const adjustedSettings = ['1.8.0', '1.9.0'].includes(manifest.version) && priorNotice.value === '1'
+        ? editRadioSetting(priorNotice, 'UI', 'TrackNotifications', '0') : null;
+    const outgoing = [...pluginNames, ...helpers, ...(migrating || adjustedSettings ? [settings] : [])]
         .filter(name => exists(path.join(mods, name)));
     const newManifest = {
         ...manifest,
@@ -405,9 +414,11 @@ async function update(root, mods, journal, modsSource, gameArg) {
     if (migrating && exists(installedSettings)) {
         assert(!exists(targetSettings), 'Another SpotifyRadio.ini exists in the destination folder: ' + targetSettings);
     }
-    if (!exists(targetSettings)) incoming.push(settings);
+    if (!exists(targetSettings) || adjustedSettings) incoming.push(settings);
     const settingsSource = exists(installedSettings) ? installedSettings : path.join(modsSource, settings);
-    newManifest.mods[settings] = await hash(incoming.includes(settings) ? settingsSource : targetSettings);
+    newManifest.mods[settings] = adjustedSettings
+        ? createHash('sha256').update(adjustedSettings).digest('hex')
+        : await hash(incoming.includes(settings) ? settingsSource : targetSettings);
     requireStopped();
     console.log('@stage:files');
     fs.mkdirSync(destinationMods, {recursive: true});
@@ -436,7 +447,9 @@ async function update(root, mods, journal, modsSource, gameArg) {
         }
         console.log('@stage:files');
         for (const name of incoming) {
-            fs.copyFileSync(name === settings ? settingsSource : path.join(modsSource, payloadName(name)), path.join(staging, name));
+            const stagedFile = path.join(staging, name);
+            if (name === settings && adjustedSettings) fs.writeFileSync(stagedFile, adjustedSettings, {flag: 'wx'});
+            else fs.copyFileSync(name === settings ? settingsSource : path.join(modsSource, payloadName(name)), stagedFile);
         }
         if (loader) fs.copyFileSync(loader, path.join(staging, viceHook));
         fs.writeFileSync(path.join(staging, 'next.json'), JSON.stringify(newManifest, null, 2), {flag: 'wx'});
@@ -478,6 +491,7 @@ async function update(root, mods, journal, modsSource, gameArg) {
         }
     }
     console.log('Updated Spotify Radio and preserved your settings and music.');
+    if (adjustedSettings) console.log('Automatic track notifications are now off. Press Ctrl+Shift+I to show the current track.');
 }
 
 async function main() {

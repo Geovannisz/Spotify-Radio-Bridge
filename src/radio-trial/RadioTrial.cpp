@@ -548,7 +548,7 @@ void trial() {
     }
     const auto startupSource = sourceFromName(source);
     const bool stationNotices = GetPrivateProfileIntW(L"UI", L"StationNotifications", 1, settings.c_str()) != 0;
-    const bool trackNotices = GetPrivateProfileIntW(L"UI", L"TrackNotifications", 1, settings.c_str()) != 0;
+    const bool trackNotices = GetPrivateProfileIntW(L"UI", L"TrackNotifications", 0, settings.c_str()) != 0;
     metadata_preview::stationLabel = stationLabel(startupSource);
     vehicle_position::Emitter emitter;
     vehicle_position::PortableEmitter portableEmitter;

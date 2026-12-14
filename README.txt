@@ -1,7 +1,7 @@
-SPOTIFY RADIO BRIDGE | 1.9.2
+SPOTIFY RADIO BRIDGE | 1.9.3
 
 1. Close the game and launcher and wait for the radio helpers to exit.
-2. Run SpotifyRadioBridgeSetup-v1.9.2.exe. Select the launcher directory
+2. Run SpotifyRadioBridgeSetup-v1.9.3.exe. Select the launcher directory
    and the directory containing data.rpf if setup asks for it. Choose
    Install or Update / Repair. Setup starts in English.
 3. Start the game with mods enabled. Turn on a receiver and tune to

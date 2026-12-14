@@ -31,7 +31,8 @@ using Microsoft::WRL::ComPtr;
 
 constexpr DWORD audioStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
 constexpr WAVEFORMATEX pcmFormat{WAVE_FORMAT_PCM, 2, 44100, 176400, 4, 16, 0};
-constexpr size_t chunkSamples = 441 * 2;
+constexpr size_t chunkSamples = 882 * 2;
+constexpr size_t queuedBuffers = 4;
 
 template <typename Function>
 Function loadFunction(HMODULE module, const char* name) {
@@ -339,6 +340,34 @@ struct VoiceCloser {
     void operator()(IXAudio2Voice* voice) const { if (voice) voice->DestroyVoice(); }
 };
 
+class BufferWake final : public IXAudio2VoiceCallback {
+public:
+    ~BufferWake() { if (ready) CloseHandle(ready); }
+    bool available() const { return ready != nullptr; }
+    HRESULT error() { return InterlockedCompareExchange(&failure, S_OK, S_OK); }
+
+    bool wait(HANDLE game, HANDLE stop, DWORD timeout) const {
+        HANDLE handles[]{game, stop ? stop : ready, ready};
+        const auto result = WaitForMultipleObjects(stop ? 3 : 2, handles, FALSE, timeout);
+        return result == WAIT_TIMEOUT || result == WAIT_OBJECT_0 + (stop ? 2 : 1);
+    }
+
+    void STDMETHODCALLTYPE OnBufferEnd(void*) override { SetEvent(ready); }
+    void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
+    void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
+    void STDMETHODCALLTYPE OnStreamEnd() override {}
+    void STDMETHODCALLTYPE OnBufferStart(void*) override {}
+    void STDMETHODCALLTYPE OnLoopEnd(void*) override {}
+    void STDMETHODCALLTYPE OnVoiceError(void*, HRESULT result) override {
+        InterlockedExchange(&failure, result);
+        SetEvent(ready);
+    }
+
+private:
+    HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    volatile LONG failure = S_OK;
+};
+
 int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std::wstring& directory, RadioSource selected) {
     const auto root = fs::path(directory);
     const bool imported = selected != RadioSource::Local;
@@ -381,8 +410,13 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
     HRESULT status = XAudio2Create(&output);
     if (SUCCEEDED(status)) status = output->CreateMasteringVoice(&masterVoice, 2, pcmFormat.nSamplesPerSec);
     std::unique_ptr<IXAudio2MasteringVoice, VoiceCloser> master(masterVoice);
-    std::array<std::array<short, chunkSamples>, 3> buffers{};
-    if (SUCCEEDED(status)) status = output->CreateSourceVoice(&sourceVoice, &pcmFormat);
+    BufferWake wake;
+    std::array<std::array<short, chunkSamples>, queuedBuffers + 1> buffers{};
+    if (SUCCEEDED(status)) {
+        status = wake.available()
+            ? output->CreateSourceVoice(&sourceVoice, &pcmFormat, 0, XAUDIO2_DEFAULT_FREQ_RATIO, &wake)
+            : HRESULT_FROM_WIN32(GetLastError());
+    }
     std::unique_ptr<IXAudio2SourceVoice, VoiceCloser> source(sourceVoice);
     if (FAILED(status)) {
         std::printf("Local Radio: the default Windows output could not be opened (%08lx).\n", status);
@@ -408,7 +442,13 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
         if (SUCCEEDED(status)) status = source->FlushSourceBuffers();
         running = false;
     };
-    while (waitPlayback(game, stop, 5) == WAIT_TIMEOUT) {
+    DWORD waitMs = 0;
+    while (wake.wait(game, stop, waitMs)) {
+        const HRESULT voiceError = wake.error();
+        if (FAILED(voiceError)) { status = voiceError; break; }
+        // Poll control changes while idle. When the queue needs audio, fill it
+        // immediately so playback does not depend on the host timer resolution.
+        waitMs = 10;
         const auto now = GetTickCount64();
         const bool shuffleChanged = controls && shuffle != (readControl(controls->shuffle) != 0);
         if (now >= scanAt || shuffleChanged) {
@@ -474,7 +514,7 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
         if (!audible && (!clockOnly || now < clockNext)) continue;
         XAUDIO2_VOICE_STATE voice{};
         source->GetState(&voice, XAUDIO2_VOICE_NOSAMPLESPLAYED);
-        if (voice.BuffersQueued >= 2) continue;
+        if (voice.BuffersQueued >= queuedBuffers) continue;
 
         if (!track.reader || (track.position == track.samples.size() && !track.next())) {
             if (tracks.empty()) { track.reader.Reset(); continue; }
@@ -497,6 +537,7 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
             trackGain = track.reader && useReplayGain ? replay_gain::read(playing) : 0;
             trackStarted = false;
             next = (next + 1) % tracks.size();
+            if (track.reader && audible) waitMs = 0;
             continue;
         }
 
@@ -506,6 +547,7 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
             track.position += count;
             if (now - clockNext > 200) clockNext = now;
             clockNext += (std::max)(1ull, count * 1000ull / (2 * pcmFormat.nSamplesPerSec));
+            if (clockNext <= now) waitMs = 0;
             if (!trackStarted) {
                 publishTitle(pid, playing);
                 trackStarted = true;
@@ -520,6 +562,7 @@ int play(DWORD pid, HANDLE game, HANDLE stop, SpatialBridge& spatial, const std:
         buffer.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
         status = source->SubmitSourceBuffer(&buffer);
         if (FAILED(status)) break;
+        waitMs = 0;
         track.position += count;
         ++submitted;
         if (!trackStarted) {

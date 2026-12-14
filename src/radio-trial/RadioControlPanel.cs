@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Reflection;
@@ -10,6 +11,14 @@ using System.Threading;
 using System.Windows.Forms;
 
 sealed class RadioControlPanel : Form {
+    static readonly Color Canvas = Color.FromArgb(20,25,24);
+    static readonly Color Deck = Color.FromArgb(28,35,33);
+    static readonly Color Surface = Color.FromArgb(40,50,47);
+    static readonly Color Line = Color.FromArgb(66,83,76);
+    static readonly Color Ink = Color.FromArgb(240,246,238);
+    static readonly Color Quiet = Color.FromArgb(176,195,185);
+    static readonly Color Mint = Color.FromArgb(192,245,209);
+    static readonly Color Amber = Color.FromArgb(245,194,112);
     readonly Process game;
     readonly MemoryMappedViewAccessor controls, metadata, spatial;
     readonly TrackBar progress = new TrackBar {Maximum=1000, TickStyle=TickStyle.None, Dock=DockStyle.Fill,
@@ -17,7 +26,10 @@ sealed class RadioControlPanel : Form {
     readonly TrackBar volume = new TrackBar {Maximum=100, TickStyle=TickStyle.None, Dock=DockStyle.Fill,
         AccessibleName="Radio volume"};
     readonly Label title = new Label {Dock=DockStyle.Fill, AutoEllipsis=true};
+    readonly Label artist = new Label {Dock=DockStyle.Fill, AutoEllipsis=true};
     readonly Label timing = new Label {Dock=DockStyle.Fill};
+    readonly Label sourceLabel = new Label {Dock=DockStyle.Fill};
+    readonly Label volumeValue = new Label {Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleRight};
     readonly ComboBox source = new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill,
         AccessibleName="Playback source"};
     readonly ComboBox language = new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill};
@@ -39,28 +51,87 @@ sealed class RadioControlPanel : Form {
         this.metadata=metadata;
         this.spatial=spatial;
         Text="Spotify Radio Bridge";
-        ClientSize=new Size(625,340);
-        MinimumSize=new Size(605,380);
+        ClientSize=new Size(680,488);
+        MinimumSize=SizeFromClientSize(new Size(570,488));
         Font=new Font("Segoe UI",10);
+        BackColor=Canvas;
+        ForeColor=Ink;
+        DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.Dpi;
         StartPosition=FormStartPosition.CenterScreen;
-        var layout=new TableLayoutPanel {Dock=DockStyle.Fill, ColumnCount=1, Padding=new Padding(14)};
+        var layout=Stack(Canvas,new Padding(20,12,20,14));
         Controls.Add(layout);
-        var selectors = new TableLayoutPanel {ColumnCount=2, RowCount=1, Dock=DockStyle.Fill, Margin=Padding.Empty};
-        selectors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
-        selectors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-        selectors.Controls.Add(source,0,0);
-        selectors.Controls.Add(language,1,0);
+        var header=Pair(70);
+        var heading=Caption("Spotify Radio Bridge",17,Ink);
+        header.Controls.Add(heading,0,0);
+        header.Controls.Add(language,1,0);
+        language.Margin=new Padding(12,8,0,0);
+        StyleSelector(language);
+        StyleSelector(source);
         language.Items.AddRange(translations["Language"]);
         language.SelectionChangeCommitted+=(sender,e)=>Translate();
         language.SelectedIndex=0;
-        Add(layout,selectors,34);
-        Add(layout,title,28);
-        Add(layout,progress,42);
-        Add(layout,timing,24);
-        Add(layout,Row(previous,play,next,shuffle,clock),66);
-        Add(layout,volumeLabel,24);
-        Add(layout,volume,40);
+        Add(layout,header,48);
+
+        var selector=Stack(Canvas,new Padding(0,0,0,9));
+        sourceLabel.ForeColor=Quiet;
+        sourceLabel.TextAlign=ContentAlignment.MiddleLeft;
+        source.Margin=Padding.Empty;
+        Add(selector,sourceLabel,23);
+        Add(selector,source,31);
+        Add(layout,selector,63);
+
+        var deck=Stack(Deck,new Padding(16,10,16,10));
+        var trackRow=new TableLayoutPanel {Dock=DockStyle.Fill, ColumnCount=2, Margin=Padding.Empty};
+        trackRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,108));
+        trackRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        trackRow.Controls.Add(new RecordMark {Dock=DockStyle.Fill, Margin=new Padding(0,0,10,0), TabStop=false},0,0);
+        var trackText=Stack(Deck,Padding.Empty);
+        title.Font=new Font("Segoe UI Semibold",22);
+        title.TextAlign=ContentAlignment.BottomLeft;
+        artist.ForeColor=Quiet;
+        artist.Font=new Font("Segoe UI",12);
+        artist.TextAlign=ContentAlignment.MiddleLeft;
+        Add(trackText,title,0);
+        Add(trackText,artist,33);
+        trackRow.Controls.Add(trackText,1,0);
+        Add(deck,trackRow,0);
+        progress.BackColor=Deck;
+        progress.Margin=new Padding(0,0,0,0);
+        Add(deck,progress,35);
+        timing.ForeColor=Quiet;
+        timing.Font=new Font("Consolas",10);
+        timing.TextAlign=ContentAlignment.MiddleCenter;
+        Add(deck,timing,26);
+        StyleButton(previous,false);
+        StyleButton(play,true);
+        StyleButton(next,false);
+        var transport=new TableLayoutPanel {Dock=DockStyle.Fill, ColumnCount=3, RowCount=1, Margin=Padding.Empty};
+        transport.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33));
+        transport.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,34));
+        transport.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33));
+        transport.Controls.Add(previous,0,0);
+        transport.Controls.Add(play,1,0);
+        transport.Controls.Add(next,2,0);
+        Add(deck,transport,48);
+        Add(layout,deck,0);
+
+        var sound=Stack(Canvas,new Padding(0,13,0,0));
+        var level=Pair(80);
+        volumeLabel.TextAlign=ContentAlignment.MiddleLeft;
+        volumeValue.Font=new Font("Consolas",11,FontStyle.Bold);
+        volumeValue.ForeColor=Mint;
+        level.Controls.Add(volumeLabel,0,0);
+        level.Controls.Add(volumeValue,1,0);
+        Add(sound,level,23);
+        volume.BackColor=Canvas;
+        volume.Margin=Padding.Empty;
+        Add(sound,volume,34);
+        shuffle.ForeColor=clock.ForeColor=Quiet;
+        shuffle.Margin=new Padding(0,5,22,0);
+        clock.Margin=new Padding(0,5,0,0);
+        Add(sound,Row(shuffle,clock),37);
+        Add(layout,sound,107);
         previous.Click+=(sender,e)=>Change(12,false);
         next.Click+=(sender,e)=>Change(8,false);
         play.Click+=(sender,e)=>Change(0,true);
@@ -105,7 +176,7 @@ sealed class RadioControlPanel : Form {
         Text = T("Spotify Radio Bridge");
         volume.AccessibleName = volumeLabel.Text = T("Radio volume");
         progress.AccessibleName = T("Track position");
-        source.AccessibleName = T("Playback source");
+        source.AccessibleName = sourceLabel.Text = T("Playback source");
         language.AccessibleName = translations["Language"][language.SelectedIndex];
         previous.Text = T("Previous");
         next.Text = T("Next");
@@ -124,9 +195,75 @@ sealed class RadioControlPanel : Form {
         return row;
     }
 
+    static TableLayoutPanel Stack(Color color, Padding padding) {
+        return new TableLayoutPanel {Dock=DockStyle.Fill, ColumnCount=1, Padding=padding, Margin=Padding.Empty, BackColor=color};
+    }
+
+    static TableLayoutPanel Pair(int left) {
+        var row=new TableLayoutPanel {Dock=DockStyle.Fill, ColumnCount=2, RowCount=1, Margin=Padding.Empty};
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,left));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100-left));
+        return row;
+    }
+
+    static Label Caption(string text, float size, Color color) {
+        return new Label {Text=text, Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft,
+            ForeColor=color, Font=new Font("Segoe UI Semibold",size), AutoEllipsis=true, Margin=Padding.Empty};
+    }
+
+    static void StyleButton(Button button, bool primary) {
+        button.AutoSize=false;
+        button.Dock=DockStyle.Fill;
+        button.Margin=new Padding(3,3,3,2);
+        button.FlatStyle=FlatStyle.Flat;
+        button.BackColor=primary ? Mint : Surface;
+        button.ForeColor=primary ? Canvas : Ink;
+        button.Font=new Font("Segoe UI Semibold",11);
+        button.FlatAppearance.BorderColor=primary ? Mint : Line;
+        button.FlatAppearance.MouseOverBackColor=primary ? Color.FromArgb(216,255,228) : Line;
+        button.UseVisualStyleBackColor=false;
+    }
+
+    static void StyleSelector(ComboBox box) {
+        box.BackColor=Surface;
+        box.ForeColor=Ink;
+        box.FlatStyle=FlatStyle.Flat;
+        box.DrawMode=DrawMode.OwnerDrawFixed;
+        box.ItemHeight=22;
+        box.DrawItem+=(sender,e)=> {
+            if (e.Index<0) return;
+            bool selected=(e.State&DrawItemState.Selected)!=0;
+            using (var background=new SolidBrush(selected ? Line : Surface)) e.Graphics.FillRectangle(background,e.Bounds);
+            TextRenderer.DrawText(e.Graphics,box.GetItemText(box.Items[e.Index]),box.Font,e.Bounds,Ink,
+                TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+            e.DrawFocusRectangle();
+        };
+    }
+
+    sealed class RecordMark : Control {
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            int diameter=Math.Min(Width-8,Height-8);
+            if(diameter<24) return;
+            var disc=new Rectangle((Width-diameter)/2,(Height-diameter)/2,diameter,diameter);
+            using(var gradient=new LinearGradientBrush(disc,Color.FromArgb(65,80,68),Canvas,40))
+            using(var groove=new Pen(Line))
+            using(var label=new SolidBrush(Amber))
+            using(var center=new SolidBrush(Deck)) {
+                e.Graphics.FillEllipse(gradient,disc);
+                for(int inset=4;inset<diameter/3;inset+=5)
+                    e.Graphics.DrawEllipse(groove,Rectangle.Inflate(disc,-inset,-inset));
+                int ring=diameter/3;
+                e.Graphics.FillEllipse(label,Rectangle.Inflate(disc,-ring,-ring));
+                e.Graphics.FillEllipse(center,disc.X+diameter/2-3,disc.Y+diameter/2-3,6,6);
+            }
+        }
+    }
+
     static void Add(TableLayoutPanel layout, Control control, int height) {
         int row=layout.RowCount++;
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
+        layout.RowStyles.Add(height==0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,height));
         layout.Controls.Add(control,0,row);
     }
 
@@ -179,10 +316,12 @@ sealed class RadioControlPanel : Form {
             if ((sequence&1)==0) {
                 Thread.MemoryBarrier();
                 string track=ReadText(32,metadata.ReadInt32(20));
-                string artist=ReadText(224,metadata.ReadInt32(24));
+                string performer=ReadText(224,metadata.ReadInt32(24));
                 Thread.MemoryBarrier();
-                if(sequence==metadata.ReadInt32(16))
-                    title.Text=active<0 || track.Length==0 ? label : track+(artist.Length==0 ? "" : " — "+artist);
+                if(sequence==metadata.ReadInt32(16)) {
+                    title.Text=active<0 || track.Length==0 ? label : track;
+                    artist.Text=active<0 || track.Length==0 ? "" : performer;
+                }
             }
             var duration=controls.ReadInt64(32);
             var position=Math.Max(0,Math.Min(controls.ReadInt64(24),duration));
@@ -191,6 +330,8 @@ sealed class RadioControlPanel : Form {
             if(!dragging) progress.Value=duration>0 ? (int)(1000.0*position/duration) : 0;
             volume.Enabled=local || spatial.ReadInt32(20)!=2;
             volume.Value=Math.Max(0,Math.Min(100,controls.ReadInt32(4)));
+            volumeValue.Text=volume.Enabled ? volume.Value+"%" : "—";
+            previous.Enabled=play.Enabled=next.Enabled=active>=0;
             shuffle.Enabled=clock.Enabled=local;
             shuffle.Checked=controls.ReadInt32(40)!=0;
             clock.Checked=controls.ReadInt32(44)!=0;
@@ -222,6 +363,23 @@ sealed class RadioControlPanel : Form {
                 if (panel.source.SelectedIndex != 3 || panel.title.Text != translations["Plex library"][index] ||
                     panel.play.Text != translations["Pause"][index]) return 11;
             }
+            var track=Encoding.UTF8.GetBytes("Night Drive");
+            var artist=Encoding.UTF8.GetBytes("Sample Artist");
+            metadata.Write(20,track.Length);
+            metadata.Write(24,artist.Length);
+            metadata.WriteArray(32,track,0,track.Length);
+            metadata.WriteArray(224,artist,0,artist.Length);
+            controls.Write(4,65);
+            controls.Write(24,90000L);
+            controls.Write(32,180000L);
+            panel.UpdateView();
+            if(panel.title.Text!="Night Drive" || panel.artist.Text!="Sample Artist" ||
+               panel.progress.Value!=500 || panel.volumeValue.Text!="65%") return 12;
+            panel.Change(0,true);
+            panel.progress.Value=750;
+            panel.Seek();
+            if(controls.ReadInt32(0)!=1 || controls.ReadInt32(56)!=1 ||
+               controls.ReadInt64(48)!=135000L) return 13;
         }
         return 0;
     }

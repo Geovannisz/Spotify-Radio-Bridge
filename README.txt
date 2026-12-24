@@ -1,7 +1,11 @@
-SPOTIFY RADIO BRIDGE | 1.9.3
+SPOTIFY RADIO BRIDGE | 1.9.4
 
+Jaxe community mod: close the game, click Update beside Spotify Radio in
+Mods and use Play. Jaxe can overwrite a standalone installation at launch.
+
+Standalone installation
 1. Close the game and launcher and wait for the radio helpers to exit.
-2. Run SpotifyRadioBridgeSetup-v1.9.3.exe. Select the launcher directory
+2. Run SpotifyRadioBridgeSetup-v1.9.4.exe. Select the launcher directory
    and the directory containing data.rpf if setup asks for it. Choose
    Install or Update / Repair. Setup starts in English.
 3. Start the game with mods enabled. Turn on a receiver and tune to

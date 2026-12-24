@@ -42,9 +42,8 @@ inline bool available() {
 class Emitter {
 public:
     template<class ReceiverIsTuned, class ReadCamera>
-    spotify_radio::StereoGain update(bool seated, bool tuned, bool retuning, float range, bool& receiverOff,
+    spotify_radio::StereoGain update(Entity ped, bool seated, bool tuned, bool retuning, float range, bool& receiverOff,
                                     ReceiverIsTuned receiverIsTuned, ReadCamera readCamera) {
-        const auto ped = call<Entity>(player);
         if (!ped) return {};
         if (seated) {
             vehicle = call<Entity>(usingVehicle, ped.a, ped.b, 0ull);

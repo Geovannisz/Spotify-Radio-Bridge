@@ -9,7 +9,7 @@ import { reencodeChunk } from './tools/reencode-chunk.mjs';
 import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.9.3';
+const version = '1.9.4';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
 const asiPlugin = 'zSpotifyRadioTrial.asi';
@@ -21,7 +21,7 @@ const viceHook = 'ViceHook.dll';
 const viceHookSha256 = 'a3baf57ebe495979ee49126096110a0f1bd1db4a056108f329834700ab0981c3';
 const configFile = 'SpotifyRadio.ini';
 const musicFolders = ['User Music', 'Music Sources'];
-const logs = ['SpotifyRadioDesktop.log', 'SpotifySpatialAudio.log'];
+const logs = ['SpotifyRadioStartup.log', 'SpotifyRadioDesktop.log', 'SpotifySpatialAudio.log'];
 const resources = [
     ['data.rpf', 'e5af629ef458bb7be55cae3dc890c69613c8028060ac765d54a4ccd73991640c'],
     ['data/ttdb/ui/ttdb_ui.ttpf', 'dc983ed7f6b78d1693fa5757f17c03bafb790e851594fdf4d412579b61d867f6'],

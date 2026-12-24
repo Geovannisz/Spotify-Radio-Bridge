@@ -8,19 +8,7 @@
 #include <intrin.h>
 #include <thread>
 
-extern "C" {
-__declspec(dllimport) void scriptRegister(HMODULE, void (*)());
-__declspec(dllimport) void scriptWait(DWORD);
-__declspec(dllimport) uint32_t getGameVersion();
-__declspec(dllimport) void* getGameBase();
-__declspec(dllimport) BOOL nativeExists(uint64_t);
-__declspec(dllimport) void nativeInit(uint64_t);
-__declspec(dllimport) void nativePush64(uint64_t);
-__declspec(dllimport) uint64_t* nativeCall();
-__declspec(dllimport) void logLine(const char*);
-__declspec(dllimport) void showNotification(const char*);
-}
-
+#include "RadioHost.h"
 #include "DesktopBridge.h"
 #include "ControllerBindings.h"
 #include "PlaybackControls.h"
@@ -228,14 +216,11 @@ bool replaceWktt(uintptr_t base, uintptr_t manager) {
     return true;
 }
 
-[[maybe_unused]] bool isSeated() {
-    nativeInit(pedNative);
-    const auto* cells = nativeCall();
-    const auto first = cells[0], second = cells[1];
-    if (!first && !second) return false;
+bool isSeated(vehicle_position::Entity ped) {
+    if (!ped) return false;
     nativeInit(seatedNative);
-    nativePush64(first);
-    nativePush64(second);
+    nativePush64(ped.a);
+    nativePush64(ped.b);
     return (nativeCall()[0] & 0xff) != 0;
 }
 
@@ -412,7 +397,13 @@ private:
         STARTUPINFOW startup{sizeof(STARTUPINFOW)};
         PROCESS_INFORMATION process{};
         if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
-                            nullptr, directory.c_str(), &startup, &process)) return nullptr;
+                            nullptr, directory.c_str(), &startup, &process)) {
+            const DWORD error = GetLastError();
+            char detail[160]{};
+            std::snprintf(detail, sizeof(detail), "CreateProcess %ls failed, Win32=%lu", name, error);
+            startupLog(detail);
+            return nullptr;
+        }
         CloseHandle(process.hThread);
         return process.hProcess;
     }
@@ -527,6 +518,7 @@ std::wstring radioDirectory() {
 }
 
 void trial() {
+    startupLog("trial entered");
     const auto base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!supported(base)) {
         char details[120]{};
@@ -547,6 +539,7 @@ void trial() {
         GetPrivateProfileStringW(L"Radio", L"Source", L"Spotify", source, ARRAYSIZE(source), settings.c_str());
     }
     const auto startupSource = sourceFromName(source);
+    const bool entryDiagnostics = GetPrivateProfileIntW(L"Diagnostics", L"VehicleEntry", 0, settings.c_str()) != 0;
     const bool stationNotices = GetPrivateProfileIntW(L"UI", L"StationNotifications", 1, settings.c_str()) != 0;
     const bool trackNotices = GetPrivateProfileIntW(L"UI", L"TrackNotifications", 0, settings.c_str()) != 0;
     metadata_preview::stationLabel = stationLabel(startupSource);
@@ -612,7 +605,7 @@ void trial() {
 
     logLine("[RadioTrial] Armed. Waiting for the original registry and no active station.");
     const auto armedAt = GetTickCount64();
-    bool waitReported = false;
+    auto reportAt = armedAt + 10000;
     for (;;) {
         uintptr_t manager = 0;
         uint32_t total = 0;
@@ -625,12 +618,12 @@ void trial() {
             }
             break;
         }
-        if (!waitReported && GetTickCount64() - armedAt >= 90000) {
+        if (GetTickCount64() >= reportAt) {
             char details[160]{};
-            std::snprintf(details, sizeof(details), "[RadioTrial] Registration waiting: registry=%u total=%u expected=%u.",
-                          registry ? 1u : 0u, total, stockCount);
+            std::snprintf(details, sizeof(details), "[RadioTrial] Registration waiting: registry=%u total=%u expected=%u unlocked=%u index=%u.",
+                          registry ? 1u : 0u, total, stockCount, registry ? call(countNative) : 0u, registry ? call(indexNative) : noStation);
             logLine(details);
-            waitReported = true;
+            reportAt = GetTickCount64() + 60000;
         }
         scriptWait(250);
     }
@@ -676,17 +669,19 @@ void trial() {
     for (;;) {
         const auto requested = static_cast<RadioSource>(std::clamp(readControl(controls->requestedSource), 0L, 3L));
         const bool sourceReady = processes.update(requested, *controls, *bridge, *spatial);
+        if (booting) { startupLog(sourceReady ? "source processes started" : "source not ready"); booting = false; }
         const auto activeSource = readControl(controls->activeSource);
         const uint32_t index = call(indexNative);
         const bool selected = index == spotifyIndex && selectedName(index) == spotifyKey;
-        const bool seated = isSeated();
+        const auto player = vehicle_position::call<vehicle_position::Entity>(pedNative);
+        const bool seated = isSeated(player);
         bool receiverOff = false;
         bool powerSuppressed = false;
         EntryRadioSample sample;
         const bool retuning = (call(retuningNative) & 0xff) != 0;
         const bool personalSelected = !seated && selected && canCheckPlayerReceiver;
         const auto ped = !seated && (personalSelected || canCheckCarried || canFindWorldRadios)
-            ? vehicle_position::call<vehicle_position::Entity>(pedNative) : vehicle_position::Entity{};
+            ? player : vehicle_position::Entity{};
         const bool personal = personalSelected && !retuning &&
             (!canCheckOnFoot || (ped && (vehicle_position::call<uint32_t>(onFootNative, ped.a, ped.b) & 0xff))) &&
             (vehicle_position::call<uint32_t>(playerRadioStartedNative, 1ull) & 1) != 0;
@@ -695,7 +690,7 @@ void trial() {
                                "[RadioSpatial] Personal radio receiver inactive.");
             wasPersonal = personal;
         }
-        auto gain = emitter.update(seated, selected, retuning, radioRange, receiverOff,
+        auto gain = emitter.update(player, seated, selected, retuning, radioRange, receiverOff,
             [&](const auto& vehicle, bool& off) {
                 return spotifyReceiverOn(base, vehicle, off, seated, canCheckVehiclePower, canReadEngineAudio,
                     powerSuppressed, sample);
@@ -759,7 +754,7 @@ void trial() {
         const auto* label = metadata_preview::stationLabel.load(std::memory_order_relaxed);
         keys.update(*controls, bridge, label, sourceReady && (audible || (selected && seated)),
                     activeSource > 0, readControl(spatial->transport) == static_cast<LONG>(SpotifyTransport::Direct), directory);
-        if (seated) {
+        if (entryDiagnostics && seated) {
             const std::array<int64_t, 11> state{sample.engineAudio, sample.receiverEnabled,
                 sample.powerRequest, sample.stockCanPlay, sample.stationKey, index, selected,
                 sample.spotifyReceiver, sample.receiverAllowed, retuning, audible};
@@ -810,7 +805,9 @@ void trial() {
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void*) {
     if (reason == DLL_PROCESS_ATTACH) {
         radioModule = module;
+        if (!selectHost(module)) return FALSE;
         scriptRegister(module, trial);
+        startupLog("scriptRegister returned");
     }
     return TRUE;
 }

@@ -2,17 +2,25 @@
 
 Play Spotify Desktop, your own music files, or imported YouTube and Plex playlists through the WKTT radio slot on supported Windows launchers. Use the same station in a vehicle, on a supported personal receiver, or on a portable radio you pick up or find in the world.
 
-**[Download v1.9.3](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.3)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
+**[Download v1.9.4](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.4)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
 
 | Download | Use it for |
 | --- | --- |
-| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.3/SpotifyRadioBridgeSetup-v1.9.3.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
-| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.3/SpotifyRadioBridgeCLI-v1.9.3.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
+| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.4/SpotifyRadioBridgeSetup-v1.9.4.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
+| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.4/SpotifyRadioBridgeCLI-v1.9.4.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
+
+## Jaxe community mod
+
+If **Mods > Spotify Radio** is already listed in Jaxe, close the game and click **Update** on that row. Keep **Mods** and **Spotify Radio** enabled, then use **Play**. Jaxe copies its cached package into `bin/mods` at launch and may replace files installed manually. The Jaxe catalog checks for the Spotify desktop app even when you intend to play local files. Multiplayer and benchmark mode skip this add-on.
+
+Version 1.9.4 restored WKTT replacement on Jaxe 2026.12.23.3 with VISE 0.9.9 on Windows. When two ViceHook providers are loaded, the bridge prefers the one already loaded beside the mod and resolves all ten calls there. Otherwise it keeps the loader's imports. This does not change how other plugins select a provider. Wine and other ports have not been verified with this release.
+
+Check `SpotifyRadioStartup.log` beside the loaded DLL for `trial entered`, `Replaced WKTT` and `source processes started`. The two numbers are the process ID and Windows uptime in milliseconds. To log detailed vehicle transitions, set `VehicleEntry=1` under `[Diagnostics]` in `SpotifyRadio.ini`.
 
 ## Install or update
 
 1. Close the game and its launcher. Wait for the radio helpers to exit.
-2. Run **SpotifyRadioBridgeSetup-v1.9.3.exe**. Setup opens in English. Choose another language from the upper-right menu.
+2. Run **SpotifyRadioBridgeSetup-v1.9.4.exe**. Setup opens in English. Choose another language from the upper-right menu.
 3. Review the directories detected by setup. Use **Browse** if either path is missing or points to a different installation.
 
    | Setup field | Directory to select |
@@ -167,7 +175,7 @@ Use `update` on an existing installation. If setup cannot locate the game resour
 
 | Symptom | What to check |
 | --- | --- |
-| The station is missing after a Jaxe update | Close Jaxe and run **Update / Repair**. Check **System > Mods**, make sure Advanced switches do not contain `JAXE_NO_MODS=1`, and try the **Series X** profile. |
+| The station is missing after a Jaxe update | Use **Update** on the Spotify Radio row for managed installations. For standalone installations, close Jaxe and run **Update / Repair**. Check **System > Mods**, make sure Advanced switches do not contain `JAXE_NO_MODS=1`, and try the **Series X** profile. |
 | Spotify opens but stays paused | Sign in, queue a track or playlist, select **This computer**, and tune in again. |
 | The wheel shows Spotify Radio but the receiver is silent | Turn on the receiver and raise its volume. For a scenario radio, approach within five metres first. In direct mode, check Spotify's output assignment in the Windows volume mixer. |
 | Spotify stays assigned to a virtual cable after exit | If you made a manual assignment, set Spotify's output to **System default** and check the Windows mixer. If the mod still shows recovery pending, allow Spotify Desktop to reopen. |
@@ -185,7 +193,7 @@ Close the game, wait for the helpers, and choose **Uninstall**. Setup keeps your
 
 Install Visual Studio 2022 Build Tools with Desktop C++ x64, a Windows SDK with `Windows.winmd`, .NET Framework 4.x, and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`. The build checks the desktop bridge, playback panel, audio DSP and installer languages. [Installer verification](installer/README.md) exercises installation against disposable copies of the game resources.
 
-The release includes `SHA256SUMS-v1.9.3.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.3.exe` in PowerShell, or point the command at the CLI ZIP.
+The release includes `SHA256SUMS-v1.9.4.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.4.exe` in PowerShell, or point the command at the CLI ZIP.
 
 ## Credits and license
 

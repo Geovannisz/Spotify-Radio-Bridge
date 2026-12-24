@@ -23,7 +23,11 @@ function readLog(file, fromStart = false) {
     }
 }
 
-export function diagnosticReport({snapshot, spatial, metadata, viceHook, loader, installed, viceHookPresent}) {
+export function diagnosticReport({snapshot, spatial, metadata, viceHook, startup = '', loader, installed, viceHookPresent}) {
+    // The startup log appends across sessions. Ignore earlier successes.
+    const lastAttach = startup.lastIndexOf(' attach: ');
+    const current = lastAttach < 0 ? '' : startup.slice(lastAttach);
+    if (current) viceHook = current + '\n' + viceHook;
     const matches = (text, pattern) => [...text.matchAll(pattern)].length;
     const route = /^Route spotify=([01]) devices=([0-9]{1,4}) alternatives=([0-9]{1,4}) spotifyOnSink=([01]) otherSpotify=([01])$/m.exec(snapshot);
     const check = /^AudioCheck status=([0-9]{1,3}) hr=([0-9a-f]{8}) played=([0-9]{1,16})$/mi.exec(snapshot);
@@ -32,7 +36,7 @@ export function diagnosticReport({snapshot, spatial, metadata, viceHook, loader,
     const loaderErrors = [...loader.matchAll(/SpotifyRadioTrial[^\r\n]{0,100}(?:Windows error|code[=: ]+)\s*([0-9]{1,5})(?![0-9])/gi)]
         .slice(-12).map(result => Number(result[1]));
     const build = /\[RadioTrial\] Game build observed=(\d+) expected=(\d+)\./.exec(viceHook);
-    const waiting = /\[RadioTrial\] Registration waiting: registry=([01]) total=(\d+) expected=(\d+)\./.exec(viceHook);
+    const waiting = /\[RadioTrial\] Registration waiting: registry=([01]) total=(\d+) expected=(\d+)(?: unlocked=\d+ index=\d+)?\./.exec(viceHook);
     return {
         format: 'spotify-radio-setup-diagnostics/2',
         managedInstallation: installed,
@@ -59,7 +63,9 @@ export function diagnosticReport({snapshot, spatial, metadata, viceHook, loader,
             lastSubmittedPackets: playback ? Number(playback[3]) : null,
         },
         bridge: {
-            pluginLoaded: /mod loaded mod_name=z?SpotifyRadioTrial\b|Mod z?SpotifyRadioTrial loaded\b/i.test(loader),
+            scriptEntered: current.includes('trial entered'),
+            sourceStarted: current.includes('source processes started'),
+            pluginLoaded: !!current || /mod loaded mod_name=z?SpotifyRadioTrial\b|Mod z?SpotifyRadioTrial loaded\b/i.test(loader),
             stationRegistered: viceHook.includes('[RadioTrial] Replaced WKTT at runtime'),
             signatureRejected: viceHook.includes('[RadioTrial] Build/signature check failed'),
             vehicleOrReceiverRejected: viceHook.includes('Camera, vehicle or receiver check failed'),
@@ -68,7 +74,7 @@ export function diagnosticReport({snapshot, spatial, metadata, viceHook, loader,
                 expectedStations: Number(waiting[3])} : null,
             observedGameBuild: build ? Number(build[1]) : null,
             expectedGameBuild: build ? Number(build[2]) : null,
-            audioHelperFailed: viceHook.includes('Could not launch spatial audio helper'),
+            audioHelperFailed: /Could not launch spatial audio helper|CreateProcess SpotifySpatialAudio\.exe failed/.test(viceHook),
             personalReceiverObserved: viceHook.includes('Personal radio receiver active.'),
             carriedReceiverObserved: viceHook.includes('Carried radio receiver active.'),
             placedReceiverObserved: viceHook.includes('Placed radio receiver in range.'),
@@ -108,6 +114,7 @@ export function collectDiagnostics(packageRoot, root, mods, journal) {
         .sort((a, b) => b.modified - a.modified);
     return diagnosticReport({
         snapshot: snapshot.stdout ?? '',
+        startup: fromCurrentRun(path.join(mods, 'SpotifyRadioStartup.log')),
         spatial: fromCurrentRun(path.join(mods, 'SpotifySpatialAudio.log')),
         metadata: fromCurrentRun(path.join(mods, 'SpotifyRadioDesktop.log')),
         viceHook: viceLogs[0].modified >= launchTime ? readLog(viceLogs[0].file, true) : '',

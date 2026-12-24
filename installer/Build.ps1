@@ -58,7 +58,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not compile the standalone audio check.' }
 
     $zip = "$buildResolved/payload.zip"
-    Compress-Archive -Path "$payload/*" -DestinationPath $zip -Force
+    # Jaxe matches ZIP entry names literally. Windows PowerShell's Compress-Archive
+    # can emit backslashes, which makes the launcher skip every mod file.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
+    $archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse | Sort-Object FullName) {
+            $entry = $file.FullName.Substring($payload.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry)
+        }
+    } finally { $archive.Dispose() }
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        if (!$archive.GetEntry('engine/mods/zSpotifyRadioTrial.dll')) { throw 'Missing Jaxe-compatible mod entry.' }
+    } finally { $archive.Dispose() }
     $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     $exe = [IO.Path]::Combine($PSScriptRoot, 'dist', 'SpotifyRadioBridgeSetup.exe')
     $zip = (Resolve-Path -LiteralPath $zip).Path

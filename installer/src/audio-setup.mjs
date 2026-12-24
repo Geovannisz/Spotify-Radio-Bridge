@@ -29,6 +29,7 @@ export function diagnosticReport({snapshot, spatial, metadata, viceHook, startup
     const current = lastAttach < 0 ? '' : startup.slice(lastAttach);
     if (current) viceHook = current + '\n' + viceHook;
     const matches = (text, pattern) => [...text.matchAll(pattern)].length;
+    const queue = [...spatial.matchAll(/^\[diag [^\r\n]*?queueEmpty=(\d+) maxQueued=\d+ queueFull=(\d+) oversized=\d+ droppedFrames=(\d+)[^\r\n]*?maxLoopUs=(\d+)\b/gm)].at(-1);
     const route = /^Route spotify=([01]) devices=([0-9]{1,4}) alternatives=([0-9]{1,4}) spotifyOnSink=([01]) otherSpotify=([01])$/m.exec(snapshot);
     const check = /^AudioCheck status=([0-9]{1,3}) hr=([0-9a-f]{8}) played=([0-9]{1,16})$/mi.exec(snapshot);
     const playback = [...spatial.matchAll(/^Spotify WASAPI -> XAudio2: hr=([0-9a-f]{8}) capture=([0-9]{1,12}) output=([0-9]{1,12})(?= |\r?$)/gmi)].at(-1);
@@ -55,6 +56,10 @@ export function diagnosticReport({snapshot, spatial, metadata, viceHook, startup
             runtimeWaitingForSpotify: spatial.includes('Waiting for an exclusive Spotify session'),
             routeAbortCount: matches(spatial, /\[diag\] route_abort /g),
             captureFailures: matches(spatial, /WASAPI GetBuffer failed/g),
+            lastQueueInterval: queue ? {
+                empty: Number(queue[1]), full: Number(queue[2]),
+                droppedFrames: Number(queue[3]), maxLoopUs: Number(queue[4]),
+            } : null,
             lastInputRmsDbfs: input ? Number(input[1]) : null,
             lastInputPeakDbfs: input ? Number(input[2]) : null,
             lastInputSignal: input ? input[3] : null,

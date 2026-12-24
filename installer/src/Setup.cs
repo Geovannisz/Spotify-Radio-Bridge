@@ -17,9 +17,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyProduct("Spotify Radio Bridge Installer")]
 [assembly: AssemblyTitle("Spotify Radio Bridge Installer")]
-[assembly: AssemblyVersion("1.9.4.0")]
-[assembly: AssemblyFileVersion("1.9.4.0")]
-[assembly: AssemblyInformationalVersion("1.9.4")]
+[assembly: AssemblyVersion("1.9.5.0")]
+[assembly: AssemblyFileVersion("1.9.5.0")]
+[assembly: AssemblyInformationalVersion("1.9.5")]
 
 sealed class Engine : IDisposable
 {

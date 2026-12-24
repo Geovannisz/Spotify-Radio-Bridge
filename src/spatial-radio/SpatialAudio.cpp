@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <avrt.h>
+#pragma comment(lib, "avrt.lib")
 #include <audioclient.h>
 #include <audiopolicy.h>
 #include <audioclientactivationparams.h>
@@ -299,13 +301,13 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
             const auto periodResult = capture->GetDevicePeriod(&devicePeriod, &minimumPeriod);
             std::printf("[diag] capture_pcm hz=%lu channels=%u bits=%u master_input_hz=44100 "
                 "captureBufferFrames=%u bufferHr=%08lx period100ns=%lld periodHr=%08lx "
-                "renderQueueLimit=3 renderSlotFrames=8192\n", format.nSamplesPerSec, format.nChannels,
+                "renderQueueLimit=16 renderSlotFrames=8192\n", format.nSamplesPerSec, format.nChannels,
                 format.wBitsPerSample, bufferFrames, bufferResult, devicePeriod, periodResult);
             status = capture->Start();
         }
         if (SUCCEEDED(status)) status = source->Start();
         if (SUCCEEDED(status)) std::printf("Spatial Spotify active: verified alternate source and main Windows output.\n");
-        std::array<std::array<short, 16384>, 4> buffers{};
+        std::array<std::array<short, 16384>, 17> buffers{};
         spotify_radio::StereoGain previous{};
         auto settings = spotify_radio::SpatialSettings::load();
         settings.targetRms = settings.spotifyTargetRms;
@@ -363,6 +365,9 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
         } else if (SUCCEEDED(status)) {
             status = HRESULT_FROM_WIN32(GetLastError());
         }
+        DWORD taskIndex = 0;
+        HANDLE audioTask = AvSetMmThreadCharacteristicsW(L"Audio", &taskIndex);
+        std::printf("[diag] mmcss=%d prebufferMs=80\n", audioTask != nullptr);
         for (unsigned step = 0; SUCCEEDED(status) &&
              (game ? waitPlayback(game, stop, 0) == WAIT_TIMEOUT : step < 650); ++step) {
             diagnostics.beginLoop(spatial);
@@ -401,7 +406,7 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
                 XAUDIO2_VOICE_STATE voice{};
                 source->GetState(&voice, XAUDIO2_VOICE_NOSAMPLESPLAYED);
                 auto& pcm = buffers[submitted % buffers.size()];
-                if (voice.BuffersQueued < 3 && frames <= pcm.size()/2) {
+                if (voice.BuffersQueued < buffers.size() - 1 && frames <= pcm.size()/2) {
                     auto gain = spatial ? currentSpatial(*spatial) : spotify_radio::spatialGain(
                         {step < 325 ? -5.0f : 5.0f, 2, 0}, {}, {}, {1,0,0}, false, true);
                     if (controls) {
@@ -435,6 +440,14 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
                     buffer.AudioBytes = frames * 4;
                     buffer.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
                     diagnostics.queued(voice.BuffersQueued, powerOff);
+                    // Restore 80 ms of lead after starvation without delaying the capture thread.
+                    if (!voice.BuffersQueued && !powerOff) {
+                        static const short lead[3528 * 2]{};
+                        XAUDIO2_BUFFER pad{};
+                        pad.AudioBytes = sizeof(lead);
+                        pad.pAudioData = reinterpret_cast<const BYTE*>(lead);
+                        if (FAILED(source->SubmitSourceBuffer(&pad))) ++diagnostics.count.submitErrors;
+                    }
                     if (SUCCEEDED(source->SubmitSourceBuffer(&buffer))) {
                         ++submitted;
                         diagnostics.accepted();
@@ -444,15 +457,16 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
                     }
                 } else {
                     diagnostics.queued(voice.BuffersQueued, powerOff);
-                    if (voice.BuffersQueued >= 3) ++diagnostics.count.queueFull;
+                    if (voice.BuffersQueued >= buffers.size() - 1) ++diagnostics.count.queueFull;
                     else ++diagnostics.count.oversized;
                     diagnostics.count.droppedFrames += frames;
                 }
                 if (FAILED(reader->ReleaseBuffer(frames))) ++diagnostics.count.captureErrors;
             }
             if (FAILED(nextPacket)) ++diagnostics.count.captureErrors;
-            Sleep(10);
+            Sleep(5);
         }
+        if (audioTask) AvRevertMmThreadCharacteristics(audioTask);
         if (stopRouteCheck) SetEvent(stopRouteCheck);
         if (spotifyProcess) CloseHandle(spotifyProcess);
         if (capture) capture->Stop();

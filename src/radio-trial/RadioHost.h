@@ -62,10 +62,10 @@ static bool selectHost(HMODULE self) {
     startupPath = dir + L"SpotifyRadioStartup.log";
     const auto host = GetModuleHandleW((dir + L"ViceHook.dll").c_str());
     if (!host) {
-        startupLog("1.9.4 attach: using loader imports");
+        startupLog("1.9.5 attach: using loader imports");
         return true;
     }
-    startupLog("1.9.4 attach: resident sibling ViceHook.dll");
+    startupLog("1.9.5 attach: resident sibling ViceHook.dll");
     return bindApi(host, scriptRegister, "scriptRegister") &&
            bindApi(host, scriptWait, "scriptWait") &&
            bindApi(host, getGameVersion, "getGameVersion") &&

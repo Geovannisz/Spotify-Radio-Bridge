@@ -549,21 +549,32 @@ internal static class RadioDesktop {
 
     static bool MatchesHostLayout(string helperFolder, string executable) {
         var fileName = Path.GetFileName(executable);
-        bool isJaxe = String.Equals(fileName, "jaxe.exe", StringComparison.OrdinalIgnoreCase);
-        bool isLarp = String.Equals(fileName, "larp.exe", StringComparison.OrdinalIgnoreCase);
-        bool isVodka = String.Equals(fileName, "vodka.exe", StringComparison.OrdinalIgnoreCase);
-        if (!isJaxe && !isLarp && !isVodka)
-            return false;
+
+        bool isJaxe = fileName.StartsWith("jaxe", StringComparison.OrdinalIgnoreCase);
+        bool isLarp = fileName.StartsWith("larp", StringComparison.OrdinalIgnoreCase);
         var directory = Path.GetDirectoryName(Path.GetFullPath(executable));
         string mods = Path.GetFullPath(helperFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var native = Path.Combine(directory, "native");
+        if (String.Equals(fileName, "suspect-native.exe", StringComparison.OrdinalIgnoreCase) &&
+            RunnerCatalog.Suspect(native) && RunnerCatalog.HasVise(native) &&
+            String.Equals(mods, Path.Combine(native, "plugins"), StringComparison.OrdinalIgnoreCase)) return true;
+        var hook = Path.Combine(directory, "VISE-Hook");
+        if (RunnerCatalog.HookRunner(fileName) && RunnerCatalog.IsHook(hook) &&
+            String.Equals(mods, Path.Combine(hook, "plugins"), StringComparison.OrdinalIgnoreCase)) return true;
+        if (String.Equals(fileName, "darner-native.exe", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(Path.Combine(directory, "darner_native.dll")) && RunnerCatalog.HasVise(directory) &&
+            String.Equals(mods, Path.Combine(directory, "plugins"), StringComparison.OrdinalIgnoreCase)) return true;
+        if (!RunnerCatalog.Accepts(executable)) return false;
         if (String.Equals(mods, Path.Combine(directory, "mods"), StringComparison.OrdinalIgnoreCase))
             return true;
+        if (String.Equals(mods, Path.Combine(directory, "plugins"), StringComparison.OrdinalIgnoreCase) &&
+            RunnerCatalog.HasVise(directory)) return true;
         var parent = Directory.GetParent(directory);
         if (parent != null && String.Equals(Path.GetFileName(directory), "bin", StringComparison.OrdinalIgnoreCase) &&
             String.Equals(mods, Path.Combine(parent.FullName, "mods"), StringComparison.OrdinalIgnoreCase))
             return true;
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!isVodka && !String.IsNullOrEmpty(localAppData)) {
+        if ((isJaxe || isLarp) && !String.IsNullOrEmpty(localAppData)) {
             string appName = isJaxe ? "jaxe" : "larp";
             if (String.Equals(mods, Path.Combine(localAppData, appName, "mods"), StringComparison.OrdinalIgnoreCase))
                 return true;
@@ -578,6 +589,9 @@ internal static class RadioDesktop {
         string bin = Path.Combine(root, "bin");
         string jaxeExe = Path.Combine(bin, "jaxe.exe");
         string larpExe = Path.Combine(bin, "larp.exe");
+        foreach (var name in RunnerCatalog.Examples())
+            if (!MatchesHostLayout(Path.Combine(bin, "mods"), Path.Combine(bin, name))) return 23;
+        if (MatchesHostLayout(Path.Combine(bin, "mods"), Path.Combine(bin, "vodka-launcher.exe"))) return 24;
         if (!MatchesHostLayout(Path.Combine(root, "mods"), jaxeExe) ||
             !MatchesHostLayout(Path.Combine(bin, "mods") + Path.DirectorySeparatorChar, jaxeExe) ||
             !MatchesHostLayout(Path.Combine(root, "mods"), Path.Combine(root, "jaxe.exe")) ||
@@ -587,6 +601,22 @@ internal static class RadioDesktop {
             MatchesHostLayout(Path.Combine(bin, "mods"), Path.Combine(bin, "other.exe")) ||
             MatchesHostLayout(Path.Combine(bin, "mods"), Path.Combine(root, "other", "bin", "jaxe.exe")))
             return 15;
+        var fixture = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
+        try {
+            var folder = Path.Combine(fixture,"plugins");
+            var runtime = Path.Combine(fixture,"victory-amd.exe");
+            if (MatchesHostLayout(folder, runtime)) return 25;
+            File.WriteAllText(Path.Combine(fixture,"vise_core.dll"), "");
+            File.WriteAllText(Path.Combine(fixture,"ViceHook.dll"), "");
+            foreach (var name in RunnerCatalog.Examples())
+                if (!MatchesHostLayout(folder, Path.Combine(fixture,name))) return 26;
+            if (MatchesHostLayout(folder,Path.Combine(fixture,"vodka-launcher.exe"))) return 27;
+        } finally {
+            File.Delete(Path.Combine(fixture,"vise_core.dll"));
+            File.Delete(Path.Combine(fixture,"ViceHook.dll"));
+            Directory.Delete(fixture);
+        }
         if(!SpotifyMetadataSource("SpotifyAB.SpotifyMusic_random!Spotify") ||
            !SpotifyMetadataSource(@"C:\Apps\Spotify.exe") ||
            !SpotifyMetadataSource("Spotify.Spotify") ||
@@ -627,7 +657,7 @@ internal static class RadioDesktop {
                     output.AutoFlush=true;
                     try {
                         if(!MatchesHostLayout(folder,game.MainModule.FileName)) {
-                            Note("Bridge rejected: SpotifyRadioMetadata.exe must be in mods beside jaxe.exe/larp.exe, in installation root mods, or in %LOCALAPPDATA%\\jaxe\\mods.");
+                            Note("Bridge rejected: runner or radio helper directory does not match the active installation.");
                             return 3;
                         }
                         using(var map=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read))
@@ -636,7 +666,7 @@ internal static class RadioDesktop {
                                 Note("Bridge rejected: unexpected shared memory signature.");
                                 return 4;
                             }
-                            Note("Connected to Jaxe/LARP native radio station.");
+                            Note("Connected to native radio station.");
                             var stop=new ManualResetEvent(false);
                             var metadata=new Thread(()=>TrackWatcher(name,stop));
                             metadata.IsBackground=true;

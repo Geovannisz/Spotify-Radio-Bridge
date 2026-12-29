@@ -2,13 +2,15 @@ import ctypes as c
 from pathlib import Path
 import sys
 root = Path.cwd()
-logfile = root / 'b/SpotifyRadioStartup.log'
+asi = sys.argv[1] == 'asi'
+binary = root / ('a/plugins/zSpotifyRadioTrial.asi' if asi else 'b/zSpotifyRadioTrial.dll')
+logfile = binary.with_name('SpotifyRadioStartup.log')
 start = logfile.stat().st_size if logfile.exists() else 0
 reverse = sys.argv[1] == 'reverse'
 first = c.WinDLL(str(root / ('b' if reverse else 'a') / 'ViceHook.dll'))
 dual = sys.argv[1] == 'dual'
 second = c.WinDLL(str(root / ('a' if reverse else 'b') / 'ViceHook.dll')) if dual or reverse else None
-mod = c.WinDLL(str(root/'b/zSpotifyRadioTrial.dll'))
+mod = c.WinDLL(str(binary))
 assert first.runTest() == int(not dual)
 if second:
     assert second.runTest() == int(dual)

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -9,12 +10,168 @@ import { reencodeChunk } from './tools/reencode-chunk.mjs';
 import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.9.5';
+const version = '1.9.6';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
 const asiPlugin = 'zSpotifyRadioTrial.asi';
 const pluginNames = [plugin, asiPlugin, legacyPlugin];
-const hostExecutables = ['jaxe.exe', 'larp.exe', 'vodka.exe'];
+// Runner discovery only. Desktop launchers and installers cannot load plugins.
+const patterns = fs.readFileSync(path.join(packageRoot, 'RunnerPatterns.txt'), 'utf8')
+    .split(/\r?\n/).filter(line => line && !line.startsWith('#'));
+const masks = patterns.filter(p => !p.startsWith('!'));
+const compile = list => new RegExp('^(?:' + list.map(p => p.replaceAll('.', '\\.').replaceAll('*', '.*')).join('|') + ')$', 'i');
+const runnerName = compile(masks);
+const nonRunner = compile(patterns.filter(p => p.startsWith('!')).map(p => p.slice(1)));
+const isRunner = name => runnerName.test(name) && !nonRunner.test(name);
+const hasVise = dir => !(exists(path.join(dir,'xinput1_4.dll.off')) && !exists(path.join(dir,'xinput1_4.dll'))) &&
+    ['vise_core.dll', 'ViceHook.dll'].every(n => fs.statSync(path.join(dir,n), {throwIfNoEntry:false})?.isFile());
+const rawGame = dir => fs.readdirSync(dir).some(n => /^(game_scarlett_master\.exe|.*\.rpf)$/i.test(n));
+function marked(dir) {
+    const files = fs.readdirSync(dir, {withFileTypes:true});
+    return files.some(e => e.isFile() && /^(config\.toml|victory\.toml|larp\.toml|pengvin\.toml|\.larp-root|game-dir\.txt|PLAY\.cmd|START\.cmd|MAKE\.cmd|render\.pack|made\.txt|(?:xinput|d3d12|xenon|scarlett|xmem|hustler_game|darner_native).*\.dll)$/i.test(e.name)) ||
+        files.filter(e => e.isDirectory() && /^(game|larp|xenon|scarlett|xmem|mods|shaders)$/i.test(e.name)).length >= 2;
+}
+function runners(directory) {
+    try {
+        const files = fs.readdirSync(directory, {withFileTypes:true}).filter(e => e.isFile()).map(e => e.name);
+        if (nativeTitle(directory)) return ['game_scarlett_master.exe'];
+        const eligible = files.filter(n => /\.exe$/i.test(n) && !nonRunner.test(n));
+        const known = eligible.filter(isRunner);
+        if (known.length || eligible.length !== 1 || rawGame(directory)) return known;
+        if (hasVise(directory) || /\/AmericasLauncher\/sources\/[^/]+\/target\/(x86_64-pc-windows-msvc\/)?(release|diag|dist|fast)$/i.test(directory.split(path.sep).join('/')) || files.some(n => /^(?:(?:lmb_native|larp_native|larpmorebetter_native|lmb_game|larp_game|hustler_game|darner_native)\.dll|render\.pack)$/i.test(n))) return eligible;
+        const parent = path.dirname(directory);
+        if (path.basename(directory).toLowerCase() === 'bin' && !rawGame(parent) && (marked(directory) || marked(parent))) return eligible;
+    } catch { /* Missing or inaccessible search directory. */ }
+    return [];
+}
+const nested = ['Larp/bin','runtime/bin','native','amd','vesper','LARPSLOP','engine','runtime',
+    ...['','target','target/x86_64-pc-windows-msvc','runtime/target'].flatMap(dir =>
+        ['release','diag','dist','fast'].map(name => path.join(dir,name)))];
+const runnerKind = n => /^(jaxe|vodka|tequila|larp)\.exe$/i.test(n) ? n.slice(0,-4).toLowerCase() :
+    /^(jaxe|vodka|tequila)/i.exec(n)?.[1].toLowerCase() ?? 'vise';
+const viaVise = mods => path.basename(mods).toLowerCase() === 'plugins';
+const loaderPresent = mods => viaVise(mods) ? hasVise(path.dirname(mods)) : exists(path.join(mods, 'ViceHook.dll'));
+const suspectRuntime = dir => path.basename(dir).toLowerCase() === 'native' &&
+    exists(path.join(path.dirname(dir),'suspect-native.exe')) &&
+    ['darner_native.dll','suspect_native.dll'].some(name => exists(path.join(dir,name)));
+const hasHost = dir => suspectRuntime(dir) || runners(dir).length > 0;
+const hookHost = dir => exists(path.join(dir,'vise_kelvaroq_hook.dll')) && hasVise(dir);
+const wrapper = name => /^(?:vodka(?:-continued)?-launcher|tequila-launcher(?:-x64)?|anachronic|larpsandwich|(?:coroq|kelvaroq).*)\.exe$/i.test(name);
+const nativeTitle = dir => exists(path.join(dir,'game_scarlett_master.exe')) &&
+    ['hustler_game.dll','darner_native.dll','lmb_native.dll','larp_native.dll','larpmorebetter_native.dll','lmb_game.dll','larp_game.dll','render.pack'].some(n => exists(path.join(dir,n)));
+const familyConfigs = [
+    ['vodka', 'app.skuza.vodka', 'VODKA'],
+    ['tequila', 'app.tequila.launcher', 'Tequila'],
+];
+const exeKeys = ['larpExe','larp_exe','vodkaExe','vodka_exe','exePath','exe_path'];
+function configuredPaths(settings) {
+    return [settings?.paths, settings].flatMap(obj => exeKeys.map(key => obj?.[key]))
+        .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
+}
+function configDirs([prefix, id, brand]) {
+    const dirs = new Set();
+    for (const base of [process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean)) {
+        for (const container of [base, path.join(base,'Programs')]) {
+            for (const name of [id,brand,...(prefix === 'vodka' ? ['vodka-continued','app.vglalala.vodka-rdna'] : [])])
+                dirs.add(path.join(container,name));
+            try {
+                for (const item of fs.readdirSync(container,{withFileTypes:true}))
+                    if (item.isDirectory() && item.name.toLowerCase().includes(prefix)) dirs.add(path.join(container,item.name));
+            } catch { /* Optional app directory. */ }
+        }
+    }
+    return [...dirs];
+}
+function readConfig(directory) {
+    try {
+        const file = path.join(directory, 'launcher-config.json');
+        if (fs.statSync(file).size > 2 ** 20) return null;
+        return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    } catch { return null; }
+}
+function configuredExe(settings, family) {
+    for (const file of configuredPaths(settings)) try {
+        if (typeof file !== 'string' || !path.isAbsolute(file) || !fs.statSync(file).isFile()) continue;
+        const name = path.basename(file).toLowerCase();
+        if (name.startsWith(family[0]) && isRunner(name)) return fs.realpathSync(file);
+    } catch { /* Invalid or stale config. */ }
+    return null;
+}
+// Darner generates a child runtime. Match VISE Manager's darner_bundle precedence.
+function darnerBundle(dir) {
+    if (suspectRuntime(dir)) return dir;
+    if (suspectRuntime(path.join(dir,'native'))) return path.join(dir,'native');
+    if (path.basename(dir).toLowerCase() === 'native' && exists(path.join(path.dirname(dir),'darner.exe')))
+        dir = path.dirname(dir);
+    if (!exists(path.join(dir,'darner.exe'))) return dir;
+    const child = path.join(dir,'native');
+    const proxy = 'xinput1_4.dll';
+    if (hasHost(child) && (exists(path.join(child,proxy)) ||
+        (exists(path.join(child,proxy+'.off')) && !exists(path.join(dir,proxy))))) return child;
+    return dir;
+}
+function discover() {
+    const found = new Map();
+    function add(dir) {
+        if (!dir || (!hasHost(dir) && !hookHost(dir))) return;
+        const real = fs.realpathSync(darnerBundle(dir));
+        const root = path.basename(real).toLowerCase() === 'bin' ? path.dirname(real) : real;
+        found.set(root.toLowerCase(), root);
+    }
+    for (const family of familyConfigs) {
+        for (const dir of configDirs(family)) {
+            const exe = configuredExe(readConfig(dir), family);
+            if (exe) add(path.dirname(exe));
+            for (const sub of ['', 'bin', ...nested.filter(n => n !== 'native')]) add(path.join(dir,sub));
+        }
+    }
+    for (const base of [process.cwd(), process.env.LOCALAPPDATA, process.env.ProgramFiles].filter(Boolean)) {
+        for (const name of ['', 'Jaxe', 'LARP', 'Nerr', 'VODKA', 'Tequila']) {
+            const dir = path.join(base, name);
+            for (const sub of ['', 'bin', 'VISE-Hook', ...nested]) add(path.join(dir, sub));
+        }
+    }
+    const home = process.env.USERPROFILE;
+    const drives = process.platform === 'win32' ? ['C', 'D', 'E', 'F'].map(letter => letter + ':\\') : [];
+    const places = [home && path.join(home, 'Downloads'), home && path.join(home, 'Desktop'),
+        process.env.LOCALAPPDATA, process.env.APPDATA, process.env.ProgramFiles, ...drives.flatMap(d => [path.join(d, 'Games'), path.join(d, 'Games', 'Grand Theft Auto VI'), path.join(d, 'GTA VI')])];
+    for (const place of places.filter(Boolean)) {
+        try {
+            for (const child of fs.readdirSync(place, {withFileTypes: true})) {
+                if (!child.isDirectory() || !(/^(nerr|coroq|kelvaroq)/i.test(child.name) ||
+                    masks.some(mask => child.name.toLowerCase().startsWith(mask.split('.')[0].replaceAll('*',''))))) continue;
+                const dir = path.join(place, child.name);
+                for (const sub of ['', 'bin', 'VISE-Hook', ...nested]) add(path.join(dir, sub));
+            }
+        } catch { /* Optional search location. */ }
+    }
+    for (const app of [process.env.LOCALAPPDATA, process.env.APPDATA].filter(Boolean)) {
+        const launcher = path.join(app, 'AmericasLauncher');
+        let custom;
+        try {
+            const cfg = JSON.parse(fs.readFileSync(path.join(launcher,'config.json'),'utf8').replace(/^\uFEFF/,''));
+            custom = cfg.CustomRunnersDir;
+            const candidates = Object.entries(cfg).filter(([key]) =>
+                /Folder$|^LauncherInstalled.*Exe$|^GameExe$/i.test(key)).map(([,value]) => value);
+            for (const location of [...candidates,...Object.values(cfg.PlayerRunnerFolders ?? {})]) {
+                if (typeof location !== 'string' || !path.isAbsolute(location) || location.startsWith('\\\\')) continue;
+                const dir = /\.exe$/i.test(location) ? path.dirname(location) : location;
+                for (const sub of ['', 'bin', 'VISE-Hook', ...nested]) add(path.join(dir,sub));
+            }
+        } catch { /* Optional AmericasLauncher config. */ }
+        for (const parent of [launcher, custom]) {
+            if (typeof parent !== 'string' || !path.isAbsolute(parent)) continue;
+            const sources = path.join(parent, 'sources');
+            if (!fs.existsSync(sources)) continue;
+            try {
+                for (const child of fs.readdirSync(sources,{withFileTypes:true})) {
+                    if (child.isDirectory()) for (const sub of nested) add(path.join(sources,child.name,sub));
+                }
+            } catch { /* Optional launcher cache. */ }
+        }
+    }
+    return [...found.values()];
+}
 const helpers = ['SpotifySpatialAudio.exe', 'SpotifyRadioMetadata.exe', 'RadioControlPanel.exe'];
 const viceHook = 'ViceHook.dll';
 // ViceHook 0.3.2, bin/ViceHook.dll from the official release archive.
@@ -50,8 +207,9 @@ async function bundledViceHook(mods, modsSource) {
     return source;
 }
 
-function runnerPlugin(root) {
-    if (isVodka(root) || ['jaxe.exe', 'bin/jaxe.exe'].some(name => exists(path.join(root, name)))) return plugin;
+function runnerPlugin(root, mods) {
+    if (viaVise(mods)) return asiPlugin;
+    if (isVodka(root) || isJaxe(root)) return plugin;
     const parent = path.dirname(root);
     const runtime = path.basename(root).toLowerCase() === 'runtime' &&
         (exists(path.join(root, 'bin', 'xinput1_4.dll')) || exists(path.join(parent, 'Nerr.exe')) ||
@@ -59,34 +217,53 @@ function runnerPlugin(root) {
     return runtime ? asiPlugin : plugin;
 }
 
-function isVodka(root) {
-    return ['vodka.exe', 'bin/vodka.exe'].some(name => exists(path.join(root, name)));
+function familyFor(root) {
+    const names = [...runners(root), ...runners(path.join(root, 'bin'))];
+    return familyConfigs.find(([prefix]) => names.some(n => n.toLowerCase().startsWith(prefix)));
 }
+function isVodka(root) { return !!familyFor(root); }
 
 function readVodkaSettings(root) {
-    if (!isVodka(root)) return null;
-    const roaming = process.env.APPDATA ? path.join(process.env.APPDATA, 'app.skuza.vodka') : null;
-    const candidates = [root, roaming].filter(Boolean);
-    for (const directory of candidates) {
-        const file = path.join(directory, 'launcher-config.json');
-        if (!exists(file)) continue;
-        try {
-            const settings = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-            const executable = settings.paths?.larpExe;
-            if (directory !== root && (typeof executable !== 'string' || !exists(executable) ||
-                fs.realpathSync(path.dirname(executable)).toLowerCase() !== root.toLowerCase())) continue;
-            return settings;
-        } catch { /* Setup can still use an explicitly selected directory. */ }
+    const family = familyFor(root);
+    if (!family) return null;
+    for (const directory of [root, path.join(root, 'bin'), ...configDirs(family)]) {
+        const settings = readConfig(directory);
+        if (!settings) continue;
+        const exe = configuredExe(settings, family);
+        if (exe && [root, path.join(root, 'bin')].some(dir =>
+            path.dirname(exe).toLowerCase() === dir.toLowerCase())) return settings;
+        if ([root,path.join(root,'bin')].includes(directory) && !configuredPaths(settings).length) return settings;
     }
     return null;
 }
 
+function familyMods(root) {
+    const family = familyFor(root);
+    if (!family) return null;
+    const dirs = [root, path.join(root,'bin')].filter(dir => runners(dir).some(name => name.toLowerCase().startsWith(family[0])));
+    if (dirs.length === 1) return path.join(dirs[0], 'mods');
+    const active = configuredExe(readVodkaSettings(root), family);
+    assert(active, 'Multiple runtimes found in root and bin. Select the active runner in the launcher configuration.');
+    return path.join(path.dirname(active), 'mods');
+}
+function familyLabel(root) {
+    const dir = path.dirname(familyMods(root));
+    return runners(dir).some(n => /^vodka-continued/i.test(n)) ? 'VODKA Continued' : familyFor(root)[2];
+}
 function vodkaGameDir(root) {
-    const game = readVodkaSettings(root)?.paths?.gameDir;
+    const settings = readVodkaSettings(root);
+    const paths = settings?.paths ?? settings;
+    const game = paths?.gameDir || paths?.game_dir;
     return typeof game === 'string' && game && exists(path.join(game, 'data.rpf')) ? fs.realpathSync(game) : null;
 }
 
 async function chooseLoader(mods, modsSource, target) {
+    if (viaVise(mods)) {
+        assert(hasHost(path.dirname(mods)) || hookHost(path.dirname(mods)), 'The runner executable has moved. Check the VISE directory.');
+        assert(loaderPresent(mods), 'VISE required. Install the VISE Windows bundle beside the runner before installing Spotify Radio.');
+        assert(!exists(path.join(mods, viceHook)), 'Conflicting ViceHook.dll in plugins. Resolve the duplicate in VISE first.');
+        return null;
+    }
     if (target === plugin) return bundledViceHook(mods, modsSource);
     assert(exists(path.join(mods, viceHook)),
         'Enable the runner’s ViceHook/ASI loader first. Setup will use its mods directory without replacing the loader.');
@@ -103,10 +280,20 @@ function powershellPath() {
     return 'powershell.exe';
 }
 
-async function prepareVise(directory) {
-    const release = '0.4.0';
+const viseVersion = '1.2.1';
+async function prepareVise(directory, release = viseVersion, bridgeOnly = false, runtimeOnly = false) {
     const asset = 'VISE-Runner-Bundle-' + release + '-windows-x64.zip';
-    const expected = '63ff34f61f2b126630fc43480197d867b86408a5a78d6c2753c1d1d8a7e20e6e';
+    let expected = 'b874dc72a866b4664751e998f58dc87a9cf3fdd95afe233f6984e1f7f20348aa';
+    if (release !== viseVersion) {
+        const info = await fetch('https://api.github.com/repos/letilav0/VISE/releases/tags/v' + release,
+            {signal:AbortSignal.timeout(15000)});
+        assert(info.ok, 'Could not locate the matching VISE release. Use the VISE link.');
+        const metadata = await info.json();
+        const entry = metadata.assets?.find(item => item.name === asset);
+        assert(!metadata.prerelease && !metadata.draft && metadata.tag_name === 'v'+release &&
+            /^sha256:[a-f0-9]{64}$/.test(entry?.digest), 'No verified stable VISE package for this version.');
+        expected = entry.digest.slice(7);
+    }
     const url = 'https://github.com/letilav0/VISE/releases/download/v' + release + '/' + asset;
     const response = await fetch(url, {signal: AbortSignal.timeout(60000)});
     assert(response.ok, 'Could not download the official VISE Windows bundle (HTTP ' + response.status + ').');
@@ -114,7 +301,7 @@ async function prepareVise(directory) {
     let size = 0;
     for await (const part of response.body) {
         size += part.length;
-        assert(size <= 4385860, 'The VISE download exceeded its published size.');
+        assert(size <= 96 * 1024 * 1024, 'The VISE download exceeded its published size.');
         parts.push(part);
     }
     const bytes = Buffer.concat(parts);
@@ -123,12 +310,13 @@ async function prepareVise(directory) {
     const archive = path.join(output, asset);
     const extracted = path.join(output, 'Runner Bundle');
     fs.writeFileSync(archive, bytes, {flag: 'wx'});
-    const psString = value => "'" + value.replaceAll("'", "''") + "'";
-    const script = '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath ' + psString(archive) +
-        ' -DestinationPath ' + psString(extracted);
-    const result = spawnSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
-        Buffer.from(script, 'utf16le').toString('base64')], {windowsHide: true});
-    assert(result.status === 0, 'Could not extract the verified VISE bundle. ZIP saved at ' + archive);
+    fs.mkdirSync(extracted);
+    const bundle = asset.slice(0,-4);
+    const entries = bridgeOnly ? [bundle+'/vise_core.dll',bundle+'/ViceHook.dll'] : runtimeOnly ? viseFiles.map(name => bundle+'/'+name) : [];
+    const tar = path.join(process.env.SystemRoot,'System32','tar.exe');
+    const result = spawnSync(tar,['-xf',archive,'-C',extracted,...entries],{windowsHide:true});
+    assert(result.status === 0, 'Could not extract the verified VISE bundle. Check Windows tar.exe.');
+    if (bridgeOnly || runtimeOnly) return path.join(extracted,bundle);
     const installer = fs.readdirSync(extracted, {recursive: true})
         .find(name => path.basename(name).toLowerCase() === 'install-vise.cmd');
     assert(installer, 'Install-VISE.cmd is missing from the extracted bundle.');
@@ -136,18 +324,117 @@ async function prepareVise(directory) {
     console.log(path.join(extracted, installer));
 }
 
-function requireStopped() {
+async function installBridge(root, mods) {
+    assert(viaVise(mods), 'This button requires an existing VISE installation.');
+    const dir = path.dirname(mods);
+    const core = path.join(dir,'vise_core.dll'), target = path.join(dir,viceHook);
+    const check = () => {
+        requireStopped(root);
+        assert(fs.lstatSync(core).isFile(), 'VISE core missing.');
+        assert(!exists(target) && !exists(path.join(mods,viceHook)), 'A ViceHook DLL already exists. No files were replaced.');
+        assert(!exists(path.join(dir,'xinput1_4.dll.off')) || exists(path.join(dir,'xinput1_4.dll')), 'Enable VISE first.');
+    };
+    check();
+    const identity = await hash(core);
+    let temp, source, expected;
+    try {
+        if (identity === 'ef2056659feab5996bb1c9841cc847735baa4422e0e71f9a4d4e041b7d3df818') {
+            source = path.join(packageRoot,'VISE',viceHook);
+            if (!exists(source)) source = path.join(packageRoot,'installer','third-party','VISE',viceHook);
+            expected = '269ead21c13ac73069191a5b5827a78ffabc15b787dab1cec468daf1e809dc54';
+        } else if (identity === 'bbb8b306ed886cd30922f2fbd83bc285bdf7997b7f33a95a947345b541e2b18e') {
+            const viceHook = 'ViceHook-1.2.0.dll';
+            source = path.join(packageRoot,'VISE',viceHook);
+            if (!exists(source)) source = path.join(packageRoot,'installer','third-party','VISE',viceHook);
+            expected = 'ee5c80b4337bf01fdfe83039ac97c76df7bece5ef1ccfb4f554f9900eb07ef1e';
+        } else {
+            const info = JSON.parse(fs.readFileSync(path.join(dir,'vise-bundle.json'),'utf8'));
+            assert(typeof info.version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(info.version) &&
+                info.platform === 'windows-x64' && info.version !== viseVersion, 'Unverified VISE core. Repair VISE with the official bundle.');
+            temp = fs.mkdtempSync(path.join(os.tmpdir(),'radio-vise-'));
+            const bundle = await prepareVise(temp,info.version,true);
+            assert(await hash(path.join(bundle,'vise_core.dll')) === identity,'VISE core differs from the official release.');
+            source = path.join(bundle,viceHook);
+            expected = await hash(source);
+        }
+        const bytes = fs.readFileSync(source);
+        assert(createHash('sha256').update(bytes).digest('hex') === expected, 'ViceHook failed SHA-256 verification.');
+        check();
+        assert(await hash(core) === identity,'VISE changed during installation.');
+        const stage = fs.mkdtempSync(path.join(dir,'.radio-bridge-'));
+        try {
+            const file = path.join(stage,'bridge.tmp');
+            fs.writeFileSync(file,bytes,{flag:'wx'});
+            assert(await hash(file) === expected,'Bridge write verification failed.');
+            fs.linkSync(file,target);
+        } finally { fs.rmSync(stage,{recursive:true,force:true}); }
+        console.log('Installed the verified VISE bridge at ' + target);
+    } finally { if (temp) fs.rmSync(temp,{recursive:true,force:true}); }
+}
+
+const viseFiles = ['profiles/1.0.2.1.json','profiles/natives.1.0.2.1.json',
+    'vise-bundle.json','vise.ini','vise_core.dll','ViceHook.dll','xinput1_4.dll'];
+
+function dependencyMode(mods) {
+    if (!viaVise(mods) || loaderPresent(mods)) return '';
+    const dir = path.dirname(mods);
+    if (['xinput1_4.dll.off','ViceHook.dll','plugins/ViceHook.dll','vise_core.dll.off','ViceHook.dll.off']
+        .some(name => exists(path.join(dir,name)))) return 'manual';
+    if (exists(path.join(dir,'vise_core.dll'))) return 'bridge';
+    if ((!suspectRuntime(dir) && !runners(dir).some(isRunner)) || exists(path.join(dir,'vise_kelvaroq_hook.dll')) ||
+        viseFiles.some(name => exists(path.join(dir,name))) ||
+        ['plugins','profiles'].some(name => fs.lstatSync(path.join(dir,name),{throwIfNoEntry:false})?.isSymbolicLink()))
+        return 'manual';
+    return 'bundle';
+}
+
+async function withDependencies(root,mods,apply) {
+    const mode = dependencyMode(mods);
+    if (!mode) return apply();
+    assert(mode !== 'manual','Existing or disabled loader detected. Check VISE before installing.');
+    const dir = path.dirname(mods);
+    const created = [];
+    let temp;
+    try {
+        if (mode === 'bridge') {
+            await installBridge(root,mods);
+            created.push(path.join(dir,viceHook));
+        } else {
+            temp = fs.mkdtempSync(path.join(os.tmpdir(),'radio-vise-'));
+            const extracted = await prepareVise(temp,viseVersion,false,true);
+            requireStopped(root);
+            assert(dependencyMode(mods) === mode,'Runner changed during download. Run Detect again.');
+            for (const name of viseFiles) {
+                const source = path.join(extracted,name), dest = path.join(dir,name);
+                fs.mkdirSync(path.dirname(dest),{recursive:true});
+                fs.copyFileSync(source,dest,fs.constants.COPYFILE_EXCL);
+                created.push(dest);
+                assert(await hash(source) === await hash(dest),'VISE file verification failed: '+name);
+            }
+        }
+        return await apply();
+    } catch (error) {
+        for (const file of created.reverse()) fs.rmSync(file,{force:true});
+        throw error;
+    } finally {
+        if (temp) fs.rmSync(temp,{recursive:true,force:true});
+    }
+}
+
+function requireStopped(root) {
     if (process.platform !== 'win32') throw new Error('This package requires Windows.');
     const list = spawnSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command',
         '(Get-Process -ErrorAction Stop).ProcessName'], {encoding: 'utf8', windowsHide: true});
     assert(list.status === 0, 'Unable to check running programs.');
+    const hosts = [...runners(root), ...runners(path.join(root, 'bin'))].map(n => n.toLowerCase());
     const active = list.stdout.split(/\r?\n/).map(name => name.trim()).filter(name =>
-        /^(?:jaxe(?!SpotifyRadioSetup$)|larp(?!gpufixer$)\S*|vodka|game_scarlett\S*|SpotifySpatialAudio|SpotifyRadioMetadata|RadioControlPanel)$/i.test(name));
-    assert(!active.length, 'Setup stopped before making changes. Close Jaxe/LARP and wait for the Spotify Radio helpers to exit. ' +
+        hosts.includes(name.toLowerCase() + '.exe') || /^(?:suspect-native|darner-native|larp(?!gpufixer$)\S*|coroq\S*|kelvaroq\S*|game_scarlett\S*|SpotifySpatialAudio|SpotifyRadioMetadata|RadioControlPanel)$/i.test(name));
+    assert(!active.length, 'Setup stopped before making changes. Close Jaxe/LARP/VODKA/Tequila and wait for the Spotify Radio helpers to exit. ' +
         'Keep Spotify desktop open for the audio command. Running: ' + [...new Set(active)].join(', ') + '.');
 }
 
 function readJaxeIni(root) {
+    if (!isJaxe(root)) return {};
     const iniPath = path.join(root, 'jaxe.ini');
     if (!exists(iniPath)) return {};
     const out = {};
@@ -224,6 +511,7 @@ function saveRadioSetting(mods, section, key, value) {
 }
 
 function ensureJaxeModsEnabled(root) {
+    if (!isJaxe(root)) return false;
     const iniPath = path.join(root, 'jaxe.ini');
     if (!exists(iniPath)) return false;
     const raw = fs.readFileSync(iniPath, 'utf8');
@@ -241,7 +529,7 @@ function resolveGameDir(root, gameArg) {
         const fromVodka = vodkaGameDir(root);
         if (fromVodka) return fromVodka;
     }
-    if (process.env.JAXE_GAME_DIR && exists(path.join(process.env.JAXE_GAME_DIR, 'data.rpf'))) {
+    if (isJaxe(root) && process.env.JAXE_GAME_DIR && exists(path.join(process.env.JAXE_GAME_DIR, 'data.rpf'))) {
         return fs.realpathSync(process.env.JAXE_GAME_DIR);
     }
     const ini = readJaxeIni(root);
@@ -249,6 +537,13 @@ function resolveGameDir(root, gameArg) {
         const configured = path.resolve(root, ini.GameDir.replace(/^"(.*)"$/, '$1'));
         assert(exists(path.join(configured, 'data.rpf')), 'The configured game folder does not contain data.rpf.');
         return fs.realpathSync(configured);
+    }
+    for (const marker of ['game-folder.txt','play.txt']) {
+        const file = path.join(root,marker);
+        if (fs.statSync(file,{throwIfNoEntry:false})?.isFile()) {
+            const dir = fs.readFileSync(file,'utf8').trim().replace(/^"|"$/g,'');
+            if (path.isAbsolute(dir) && exists(path.join(dir,'data.rpf'))) return fs.realpathSync(dir);
+        }
     }
     const gameDirTxt = path.join(root, 'game-dir.txt');
     if (exists(gameDirTxt)) {
@@ -258,7 +553,7 @@ function resolveGameDir(root, gameArg) {
     for (const candidate of [root, path.dirname(root), path.join(path.dirname(root), 'game')]) {
         if (exists(path.join(candidate, 'data.rpf'))) return fs.realpathSync(candidate);
     }
-    throw new Error('Could not locate GTA VI game folder (data.rpf). Pass it as the last argument or set GameDir in jaxe.ini.');
+    throw new Error('Could not locate GTA VI game folder (data.rpf). Select the game directory containing data.rpf or pass it as the last argument.');
 }
 
 function prepareName(original, stage) {
@@ -285,8 +580,8 @@ function prepareName(original, stage) {
 }
 
 function checkOtherModFolders(root, mods) {
-    const folders = [path.join(root, 'mods'), path.join(root, 'bin', 'mods')];
-    if (process.env.LOCALAPPDATA) {
+    const folders = ['mods','bin/mods','plugins','bin/plugins'].map(dir => path.join(root,dir));
+    if (!viaVise(mods) && !isVodka(root) && process.env.LOCALAPPDATA) {
         folders.push(path.join(process.env.LOCALAPPDATA, 'jaxe', 'mods'));
         folders.push(path.join(process.env.LOCALAPPDATA, 'larp', 'mods'));
     }
@@ -298,27 +593,47 @@ function checkOtherModFolders(root, mods) {
     }
 }
 
+function isJaxe(root) {
+    return !!jaxeBinaryMods(root) || runners(root).some(n => /^jaxe/i.test(n));
+}
+
 function jaxeBinaryMods(root) {
     const bin = path.join(root, 'bin');
     // New Jaxe launchers manage the Kerosene loader in root/mods on every launch.
     // The host scans bin/mods as well and deduplicates ViceHook.dll by filename.
-    return exists(path.join(bin, 'jaxe.exe')) ? path.join(bin, 'mods') : null;
+    return runners(bin).some(n => /^jaxe/i.test(n)) ? path.join(bin, 'mods') : null;
 }
 
 function installationLayout(argument) {
-    const selected = fs.realpathSync(argument);
+    let selected = fs.realpathSync(argument.trim().replace(/^"(.*)"$/, '$1')
+        .replace(/%(LOCALAPPDATA|APPDATA|USERPROFILE)%/gi, (token, key) => process.env[key.toUpperCase()] || token));
+    if (fs.statSync(selected).isFile() && (runners(path.dirname(selected)).includes(path.basename(selected)) || wrapper(path.basename(selected)) || path.basename(selected).toLowerCase() === 'vise_kelvaroq_hook.dll')) {
+        selected = path.dirname(selected);
+    }
+    if (hookHost(path.join(selected,'VISE-Hook'))) selected = path.join(selected,'VISE-Hook');
     const baseName = path.basename(selected).toLowerCase();
     let root = selected;
-    if (baseName === 'bin' && hostExecutables.some(name => exists(path.join(selected, name)))) {
+    if (baseName === 'bin' && hasHost(selected)) {
         root = path.dirname(selected);
-    } else if (baseName === 'mods') {
+    } else if (['mods','plugins'].includes(baseName)) {
         const parent = path.dirname(selected);
         if (path.basename(parent).toLowerCase() === 'bin') root = path.dirname(parent);
         else root = parent;
     }
-    if (!hostExecutables.some(name => exists(path.join(root, name)) || exists(path.join(root, 'bin', name))) &&
-        exists(path.join(root, 'runtime', 'bin', 'larp.exe'))) root = path.join(root, 'runtime');
+    if (!hasHost(root) && !hasHost(path.join(root,'bin'))) {
+        const choices = nested.map(n => path.join(root,n)).filter(hasHost);
+        assert(choices.length <= 1, 'Multiple runtimes found. Select the active executable directly.');
+        if (choices.length) root = path.basename(choices[0]).toLowerCase() === 'bin' ? path.dirname(choices[0]) : choices[0];
+    }
+    if (!exists(path.join(root,'SpotifyRadio-install.json'))) root = darnerBundle(root);
     const bin = path.join(root, 'bin');
+    const preferBin = ['Anachronic.exe','LarpSandwich.exe'].some(n => exists(path.join(root,n))) && hasHost(bin);
+    const types = new Set(preferBin || suspectRuntime(root) || hookHost(root) ? ['vise'] : [...runners(root), ...runners(bin)].map(runnerKind));
+    // AmericasLauncher can keep victory.exe alongside a Jaxe build.
+    if (types.size === 2 && types.has('jaxe') && types.has('vise') &&
+        ['jaxe.exe', 'jaxe.ps1', 'jaxe.ini'].every(n => exists(path.join(root,n))) &&
+        [...runners(root), ...runners(bin)].every(n => /^(jaxe|victory)\.exe$/i.test(n))) types.delete('vise');
+    assert(types.size <= 1, 'Multiple runner families in the same folder. Select a separate installation.');
     const locations = [root, bin].map(folder => ({
         journal: path.join(folder, 'SpotifyRadio-install.json'),
         mods: path.join(folder, 'mods'),
@@ -329,7 +644,10 @@ function installationLayout(argument) {
         const location = installed[0];
         const manifest = JSON.parse(fs.readFileSync(location.journal, 'utf8'));
         if (manifest.modsFolder !== undefined) {
-            if (manifest.modsFolder === 'mods' || manifest.modsFolder === 'bin/mods') {
+            if (['plugins','bin/plugins'].includes(manifest.modsFolder)) {
+                assert(manifest.runtimeOnly === true && manifest.mods?.[asiPlugin], 'Invalid VISE installation manifest.');
+            }
+            if (['mods','bin/mods','plugins','bin/plugins'].includes(manifest.modsFolder)) {
                 location.mods = path.join(root, manifest.modsFolder);
             } else {
                 throw new Error('The installation manifest points outside the supported mods folders.');
@@ -337,10 +655,19 @@ function installationLayout(argument) {
         }
         return {root, ...location};
     }
-    const hasBinHost = hostExecutables.some(name => exists(path.join(bin, name)));
+    const hasBinHost = hasHost(bin);
+    if (types.has('vise') || (types.has('larp') && [root,bin].some(dir => hasHost(dir) && hasVise(dir)) &&
+        ![root,bin].some(dir => exists(path.join(dir,'mods',viceHook))))) {
+        const dirs = preferBin ? [bin] : hookHost(root) ? [root] : [root,bin].filter(hasHost);
+        const ready = dirs.filter(hasVise);
+        assert(ready.length <= 1, 'Multiple VISE installations under one launcher. Select a separate runtime.');
+        assert(ready.length || dirs.length === 1, 'Multiple runtime directories. Enable VISE beside the active executable first.');
+        const host = ready[0] ?? dirs[0];
+        return {root, mods:path.join(host,'plugins'), journal:locations[0].journal};
+    }
     const eligible = hasBinHost ? locations : locations.slice(0, 1);
     const chosen = eligible.find(location => exists(path.join(location.mods, 'ViceHook.dll'))) ?? locations[0];
-    return {root, mods: jaxeBinaryMods(root) ?? chosen.mods, journal: locations[0].journal};
+    return {root, mods: familyMods(root) ?? jaxeBinaryMods(root) ?? chosen.mods, journal: locations[0].journal};
 }
 
 function resourceTargets(game, manifest) {
@@ -381,9 +708,12 @@ async function update(root, mods, journal, modsSource, gameArg) {
             'The launcher uses a different game folder. Uninstall from this installation before installing for the new game folder.');
     }
     assert(pluginNames.some(name => manifest.mods?.[name]), 'Installation manifest does not identify Spotify Radio.');
-    const target = runnerPlugin(root);
-    const destinationMods = jaxeBinaryMods(root) ?? mods;
+    const target = runnerPlugin(root, mods);
+    const destinationMods = viaVise(mods) ? mods : familyMods(root) ?? jaxeBinaryMods(root) ?? mods;
     const migrating = path.resolve(destinationMods).toLowerCase() !== path.resolve(mods).toLowerCase();
+    if (migrating) {
+        for (const name of helpers) assert(!exists(path.join(destinationMods,name)), 'A helper already exists in the destination folder: ' + name);
+    }
     const relocate = migrating ? musicFolders.filter(name => exists(path.join(mods, name))).map(name => {
         const from = path.join(mods, name);
         const to = path.join(destinationMods, name);
@@ -419,7 +749,7 @@ async function update(root, mods, journal, modsSource, gameArg) {
     newManifest.mods[settings] = adjustedSettings
         ? createHash('sha256').update(adjustedSettings).digest('hex')
         : await hash(incoming.includes(settings) ? settingsSource : targetSettings);
-    requireStopped();
+    requireStopped(root);
     console.log('@stage:files');
     fs.mkdirSync(destinationMods, {recursive: true});
 
@@ -453,7 +783,7 @@ async function update(root, mods, journal, modsSource, gameArg) {
         }
         if (loader) fs.copyFileSync(loader, path.join(staging, viceHook));
         fs.writeFileSync(path.join(staging, 'next.json'), JSON.stringify(newManifest, null, 2), {flag: 'wx'});
-        requireStopped();
+        requireStopped(root);
         for (const item of repair) {
             move(item.gameFile, exists(item.backup) ? item.held : item.backup, moved);
             move(item.stage, item.gameFile, moved);
@@ -497,10 +827,15 @@ async function update(root, mods, journal, modsSource, gameArg) {
 async function main() {
     const args = process.argv.slice(2);
     const [action, hostArg = '.', gameArg] = args;
+    if (action === 'detect') {
+        console.log(hostArg === "--json" ? JSON.stringify(discover()) : discover().join("\n"));
+        return;
+    }
     if (!action || ['--help', '-h', '/?'].includes(action)) {
         console.log([
             'Spotify Radio Bridge ' + version,
             'Usage: SpotifyRadio.cmd <command> "<launcher directory>" ["<game directory>"]',
+            '  detect                           List configured and local launcher directories',
             '  install, update, uninstall       Manage the mod (close the game and launcher first)',
             '  status, diagnose                 Show paths or shareable diagnostics',
             '  source-local, source-spotify     Choose the radio source',
@@ -525,15 +860,16 @@ async function main() {
         return;
     }
     assert(args.length <= 3, 'Too many arguments. Run SpotifyRadio.cmd --help.');
-    assert(['install', 'update', 'audio', 'verify-audio', 'scan-audio', 'uninstall', 'status', 'diagnose',
+    assert(['install-bridge', 'install', 'update', 'audio', 'verify-audio', 'scan-audio', 'uninstall', 'status', 'diagnose',
         'source-local', 'source-spotify', 'source-youtube', 'source-plex', 'import-youtube', 'import-plex',
         'output-direct', 'output-auto', 'shuffle-on', 'shuffle-off', 'music-folder', 'music-folder-default',
         'subfolders-on', 'subfolders-off'].includes(action),
         'Unknown command. Run SpotifyRadio.cmd --help.');
     const {root, mods, journal} = installationLayout(hostArg);
-    assert(hostExecutables.some(name => exists(path.join(root, name)) || exists(path.join(root, 'bin', name))),
-        'Select the Jaxe, LARP, Nerr or Vodka launcher directory.');
+    assert((hookHost(root) || hasHost(root) || hasHost(path.join(root, 'bin'))),
+        'Select the VISE runner folder containing the game runtime executable. A launcher or setup alone is insufficient. Try the detect command.');
 
+    if (action === 'install-bridge') return await installBridge(root,mods);
     if (action === 'status') {
         const installed = exists(journal);
         const manifest = installed ? JSON.parse(fs.readFileSync(journal, 'utf8')) : null;
@@ -552,10 +888,14 @@ async function main() {
             installed,
             installedVersion: manifest?.version ?? null,
             source: installed ? radioSettings(mods).source : 'Spotify',
-            viceHook: exists(path.join(mods, 'ViceHook.dll')),
-            isJaxe: exists(path.join(root, 'bin', 'jaxe.exe')) || exists(path.join(root, 'jaxe.exe')),
+            viceHook: loaderPresent(mods),
+            dependency: dependencyMode(mods),
+            needsVise: viaVise(mods) && !loaderPresent(mods),
+            missingBridge: viaVise(mods) && exists(path.join(path.dirname(mods),'vise_core.dll')) && !exists(path.join(path.dirname(mods),'ViceHook.dll')),
+            launcher: viaVise(mods) ? (suspectRuntime(root) ? 'Suspect 3' : exists(path.join(root,'darner.exe')) ? 'Darner' : hookHost(root) ? 'VISE Hook' : exists(path.join(root,'Anachronic.exe')) ? 'Anachronic' : 'VISE') : isVodka(root) ? familyLabel(root) : (isJaxe(root) ? 'Jaxe' : 'LARP'),
+            isJaxe: isJaxe(root),
             modsEnabled: !modsDisabled(ini) && readVodkaSettings(root)?.launch?.disableNativeMods !== true,
-            filesPresent: [runnerPlugin(root), ...helpers, configFile].every(name => exists(path.join(mods, name))),
+            filesPresent: [runnerPlugin(root, mods), ...helpers, configFile].every(name => exists(path.join(mods, name))),
             spotifyOutput: radioSettings(mods, 'AudioRouting', 'Playback').value === 'direct' ? 'Direct' : 'Auto',
             shuffle: radioSettings(mods, 'Radio', 'Shuffle').value === '1',
             musicFolder: musicDirectory(mods),
@@ -600,7 +940,7 @@ async function main() {
     }
 
     const importing = action === 'import-youtube' || action === 'import-plex';
-    if (!importing) requireStopped();
+    if (!importing) requireStopped(root);
     const lock = path.join(root, '.spotify-radio-setup-lock');
     try { fs.mkdirSync(lock); } catch (error) {
         if (error.code !== 'EEXIST') throw error;
@@ -625,7 +965,9 @@ async function main() {
                 throw new Error('Another Spotify Radio setup operation is using this game folder.');
             }
             try {
-                await change(action, root, current.mods, current.journal, gameArg, game);
+                const apply = () => change(action,root,current.mods,current.journal,gameArg,game);
+                if (action === 'uninstall') await apply();
+                else await withDependencies(root,current.mods,apply);
             } finally {
                 fs.rmdirSync(resourceLock);
             }
@@ -726,7 +1068,7 @@ async function change(action, root, mods, journal, gameArg, game) {
                 restore.push(item);
             }
         }
-        requireStopped();
+        requireStopped(root);
         console.log('@stage:restore');
         const held = fs.mkdtempSync(path.join(root, '.spotify-radio-remove-'));
         const moved = [];
@@ -760,11 +1102,11 @@ async function change(action, root, mods, journal, gameArg, game) {
     assert(!exists(journal), 'Spotify Radio is already installed here. Use update instead.');
     checkOtherModFolders(root, mods);
     const modsSource = resolveModsSource();
-    const target = runnerPlugin(root);
+    const target = runnerPlugin(root, mods);
     const files = [target, ...helpers, configFile];
     const loader = await chooseLoader(mods, modsSource, target);
     const manifest = {version, game, modsFolder: path.relative(root, mods).split(path.sep).join('/'), patched: {}, mods: {}};
-    if (isVodka(root)) {
+    if (viaVise(mods) || isVodka(root)) {
         assert(exists(path.join(game, 'data.rpf')), 'Select a game directory that contains data.rpf.');
         manifest.runtimeOnly = true;
     }
@@ -785,7 +1127,7 @@ async function change(action, root, mods, journal, gameArg, game) {
             manifest.patched[item.name] = await hash(item.gameFile + '.spotify-radio-stage');
         }
         for (const name of files) manifest.mods[name] = await hash(path.join(modsSource, payloadName(name)));
-        requireStopped();
+        requireStopped(root);
         fs.mkdirSync(mods, {recursive: true});
         for (const item of targets) {
             move(item.gameFile, item.backup, moved);

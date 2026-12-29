@@ -1,0 +1,140 @@
+# Windows runner names from letilav0/VISE v1.2.1 scripts/Install-VISE.cmd and tools/vise-manager/src-tauri/src/runners.rs
+anachronic.exe
+larp*.exe
+cointosser*.exe
+larpsandwich*.exe
+lmb*.exe
+larpmorebetter*.exe
+cnf*.exe
+inevitable*.exe
+fidelity-hustler*.exe
+cnf-larp*.exe
+aura*.exe
+scarlett*.exe
+thanos*.exe
+kittygasm*.exe
+dilih*.exe
+jaxe*.exe
+sousa*.exe
+vodka*.exe
+tequila*.exe
+gimzzy*.exe
+gimmzy*.exe
+minixs*.exe
+minivi*.exe
+darner*.exe
+suspect-native.exe
+victory*.exe
+oceandrive*.exe
+revictory*.exe
+nvictory*.exe
+bandaid.exe
+clancy.exe
+ctavi.exe
+darlinglucia.exe
+fatality.exe
+flint-vi*.exe
+justcity.exe
+kestrel-next.exe
+kovak.exe
+leila.exe
+leonida.exe
+palmline.exe
+pengvin*.exe
+port.exe
+ravana.exe
+revive-runtime.exe
+sixmoon.exe
+vivid.exe
+xcl.exe
+whiskey.exe
+vice-tay.exe
+vesper*.exe
+foxhound.exe
+ditto.exe
+xmem.exe
+xmem-win.exe
+hustler*.exe
+vice.exe
+vibox.exe
+vibox-*.exe
+yotikz.exe
+yotikz-*.exe
+dagorhir*.exe
+off-record.exe
+ghostx-engine.exe
+shadder-v10-engine.exe
+vcrr*.exe
+jhx.exe
+legend-fac.exe
+legend*.exe
+larp-viking*.exe
+viking-engine.exe
+sludgemu.exe
+jbox.exe
+leonida larp city.exe
+!*-test.exe
+!*_test.exe
+!*-debug.exe
+!*_debug.exe
+!*-bench.exe
+!*_bench.exe
+!*setup*.exe
+!*install*.exe
+!unins*.exe
+!*crash*.exe
+!*updat*.exe
+!*launcher*.exe
+!*helper*.exe
+!vc_redist*.exe
+!build-script-*.exe
+!game_*.exe
+!gta6.exe
+!gtavi.exe
+!ignition.exe
+!xsemu.exe
+!revive.exe
+!larpgpufixer.exe
+!shadermaker*.exe
+!packtool*.exe
+!dxc.exe
+!cargo.exe
+!rustc.exe
+!*trainer*.exe
+!probe.exe
+!larp-pack.exe
+!sixm-server*.exe
+!buildengine*.exe
+!play-series-*.exe
+!play-ps5-*.exe
+!quicksilver*.exe
+!tequila-native*.exe
+!larp-convert.exe
+!larp-baker.exe
+!larp-shader-baker.exe
+!darner-native.exe
+!make-pack.exe
+!kelvaroq*.exe
+!coroq*.exe
+# VISE license
+# MIT License
+#
+# Copyright (c) 2026 letilav0
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.

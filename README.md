@@ -2,12 +2,12 @@
 
 Play Spotify Desktop, your own music files, or imported YouTube and Plex playlists through the WKTT radio slot on supported Windows launchers. Use the same station in a vehicle, on a supported personal receiver, or on a portable radio you pick up or find in the world.
 
-**[Download v1.9.5](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.5)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
+**[Download v1.9.6](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.6)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
 
 | Download | Use it for |
 | --- | --- |
-| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.5/SpotifyRadioBridgeSetup-v1.9.5.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
-| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.5/SpotifyRadioBridgeCLI-v1.9.5.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
+| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.6/SpotifyRadioBridgeSetup-v1.9.6.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
+| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.6/SpotifyRadioBridgeCLI-v1.9.6.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
 
 ## Jaxe community mod
 
@@ -17,10 +17,20 @@ Version 1.9.4 restored WKTT replacement on Jaxe 2026.12.23.3 with VISE 0.9.9 on 
 
 Check `SpotifyRadioStartup.log` beside the loaded DLL for `trial entered`, `Replaced WKTT` and `source processes started`. The two numbers are the process ID and Windows uptime in milliseconds. To log detailed vehicle transitions, set `VehicleEntry=1` under `[Diagnostics]` in `SpotifyRadio.ini`.
 
+## Windows runners using VISE
+
+Close the game, click **Detect** and select the runner you actually use. Set **Game directory** to the folder containing `data.rpf`. On a clean recognized VISE runner, **Install** downloads the verified VISE 1.2.1 runtime and adds the radio to `plugins`. With an existing VISE installation, Setup can restore a missing ViceHook bridge for a matching official core. Disabled or conflicting loaders need manual review. Removing the radio leaves shared dependencies in place. Avoid installing the radio in both `mods` and `plugins`.
+
+The [Windows VISE installer](https://github.com/letilav0/VISE/blob/v1.2.1/scripts/Install-VISE.cmd) and [Manager](https://github.com/letilav0/VISE/blob/v1.2.1/tools/vise-manager/src-tauri/src/runners.rs) supply the 74 Windows runner patterns in RunnerPatterns.txt. VODKA Continued uses mods beside vodka-continued.exe, including bin/mods. Run Update to migrate an existing root installation. Suspect 3 uses native/plugins beside its service DLL. Anachronic uses bin/plugins with VISE. For Coroq or Kelvaroq select the installed VISE-Hook bundle. Folder and filename detection cannot verify the game image, native bindings, VISE activation or audio stack. Check `vise.log` and the radio startup log for registration. Xbox Series 1.0.2.1 (1794606036) remains required. Wine/Proton playback is unverified. Native Linux ELF runners need a different plugin and audio backend.
+
+## Finding the launcher
+
+Use **Detect** in Setup or run `SpotifyRadio.cmd detect`. VODKA and Tequila can store the runtime path in `launcher-config.json` under `paths.larpExe` or `paths.larp_exe`. Select the directory containing the actual runner, not a folder containing only a launcher or setup program. The usual VODKA location is `%LOCALAPPDATA%\VODKA`. If multiple copies appear, select the one you use. Use **Game directory** separately for the folder containing `data.rpf`. Detection alone does not establish gameplay compatibility.
+
 ## Install or update
 
 1. Close the game and its launcher. Wait for the radio helpers to exit.
-2. Run **SpotifyRadioBridgeSetup-v1.9.5.exe**. Setup opens in English. Choose another language from the upper-right menu.
+2. Run **SpotifyRadioBridgeSetup-v1.9.6.exe**. Setup opens in English. Choose another language from the upper-right menu.
 3. Review the directories detected by setup. Use **Browse** if either path is missing or points to a different installation.
 
    | Setup field | Directory to select |
@@ -140,7 +150,7 @@ When the game closes or you change source, the helper restores any Windows outpu
 | **Jaxe on Windows 11 x64** | In-game tests on Jaxe **2026.12.12.2** covered Spotify playback, portable scenario radios, receiver volume, station switching, and level matching. The mod targets the Xbox Series **1.0.2.1** game image, build `1794606036`. |
 | **VODKA 0.7.0** | Native loading and Spotify playback on an indoor portable radio were verified in-game on Windows 11 x64. Setup provides ViceHook when needed. |
 | **Nerr** | Install, repair, and uninstall were tested against the runner directory layout. Live gameplay remains unverified. Setup uses the runner's existing ViceHook-compatible ASI bootstrap. |
-| **VISE** | Optional. Jaxe handles its copy through **System > Mod menu**. The CLI can download, verify, and extract the [official VISE Windows installer](https://github.com/letilav0/VISE/releases/tag/v0.4.0) with `SpotifyRadio.cmd prepare-vise "."`. Spotify Radio Bridge uses ViceHook for the station. |
+| **VISE** | Optional. Jaxe handles its copy through **System > Mod menu**. The CLI can download, verify, and extract the [official VISE Windows installer](https://github.com/letilav0/VISE/releases/tag/v1.2.1) with `SpotifyRadio.cmd prepare-vise "."`. Install and Update automatically add the missing VISE bridge. On a clean recognized Windows VISE runner, Setup downloads and verifies the 1.2.1 runtime without optional menus. Existing conflicting or disabled loaders require manual review. Setup matches the installed core against the official Windows bundle, using the embedded 1.2.0 or 1.2.1 bridge offline or fetching the matching verified release. The shared bridge stays installed when removing the radio. |
 | **Vice Mods VI** | The supported install paths are the launcher directories above. The [Vice Mods VI 0.3.3 release](https://vicemods6.com/download) has game launching and deployment disabled. |
 
 For **VODKA**, select the directory containing `vodka.exe` and enable **Native mods** on the launcher's **Mods** page. Setup can read the game directory from VODKA's launcher settings and writes the mod only to the launcher's `mods` directory. This lets VODKA share game data with another launcher. The wheel can show the original WKTT artwork when the game archives are stock. [VODKA native mods](https://github.com/skuza-oss/vodka#mods)
@@ -193,7 +203,7 @@ Close the game, wait for the helpers, and choose **Uninstall**. Setup keeps your
 
 Install Visual Studio 2022 Build Tools with Desktop C++ x64, a Windows SDK with `Windows.winmd`, .NET Framework 4.x, and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`. The build checks the desktop bridge, playback panel, audio DSP and installer languages. [Installer verification](installer/README.md) exercises installation against disposable copies of the game resources.
 
-The release includes `SHA256SUMS-v1.9.5.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.5.exe` in PowerShell, or point the command at the CLI ZIP.
+The release includes `SHA256SUMS-v1.9.6.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.6.exe` in PowerShell, or point the command at the CLI ZIP.
 
 ## Credits and license
 

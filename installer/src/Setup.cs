@@ -17,14 +17,15 @@ using Microsoft.Win32;
 
 [assembly: AssemblyProduct("Spotify Radio Bridge Installer")]
 [assembly: AssemblyTitle("Spotify Radio Bridge Installer")]
-[assembly: AssemblyVersion("1.9.5.0")]
-[assembly: AssemblyFileVersion("1.9.5.0")]
-[assembly: AssemblyInformationalVersion("1.9.5")]
+[assembly: AssemblyVersion("1.9.6.0")]
+[assembly: AssemblyFileVersion("1.9.6.0")]
+[assembly: AssemblyInformationalVersion("1.9.6")]
 
 sealed class Engine : IDisposable
 {
     static readonly string[] Payload = {
-        "node.exe", "NODE-LICENSE.txt", "ViceHook-LICENSE", "ViceHook-NOTICE.md", "engine/Install.mjs", "engine/LICENSE", "engine/README.txt",
+        "engine/VISE/ViceHook-1.2.0.dll", "engine/VISE/ViceHook.dll", "engine/VISE/licenses/VISE.txt", "engine/VISE/licenses/vicehook.txt",
+        "node.exe", "NODE-LICENSE.txt", "ViceHook-LICENSE", "ViceHook-NOTICE.md", "engine/Install.mjs", "engine/RunnerPatterns.txt", "engine/LICENSE", "engine/README.txt",
         "engine/audio-check.exe", "engine/audio-setup.mjs",
         "engine/assets/SpotifyRadio.rgb", "engine/mods/SpotifyRadio.ini",
         "engine/mods/SpotifyRadioMetadata.exe", "engine/mods/SpotifySpatialAudio.exe", "engine/mods/RadioControlPanel.exe",
@@ -97,7 +98,7 @@ sealed class Engine : IDisposable
         using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SpotifyRadio.Payload"))
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
             var text = new StringBuilder();
-                foreach (string name in new[]{"engine/LICENSE", "NODE-LICENSE.txt", "ViceHook-LICENSE", "ViceHook-NOTICE.md"}) {
+                foreach (string name in new[]{"engine/LICENSE", "NODE-LICENSE.txt", "ViceHook-LICENSE", "ViceHook-NOTICE.md", "engine/VISE/licenses/VISE.txt", "engine/VISE/licenses/vicehook.txt"}) {
                 var entry = zip.GetEntry(name) ?? zip.GetEntry(name.Replace('/', '\\'));
                 using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
                     text.AppendLine(name).AppendLine().AppendLine(reader.ReadToEnd()).AppendLine();
@@ -124,6 +125,10 @@ sealed class Engine : IDisposable
 
 sealed class Layout
 {
+    public bool missingBridge { get; set; }
+    public string dependency { get; set; }
+    public bool needsVise { get; set; }
+    public string launcher { get; set; }
     public string root { get; set; }
     public string mods { get; set; }
     public string game { get; set; }
@@ -153,14 +158,14 @@ sealed class Setup : Form
     readonly Label subtitle = new Label(), rootLabel = new Label(), gameLabel = new Label(),
         state = new Label(), audioTitle = new Label(), audioGuide = new Label(), status = new Label(),
         sourceTitle = new Label();
-    readonly Button browse = new Button(), browseGame = new Button(), detect = new Button(),
+    readonly Button installBridge = new Button(), browse = new Button(), browseGame = new Button(), detect = new Button(),
         install = new Button(), update = new Button(), uninstall = new Button(),
         mixer = new Button(), confirm = new Button(), verify = new Button(), setupAudio = new Button(),
         diagnose = new Button(), useSpotify = new Button(), useLocal = new Button(), openMusic = new Button(),
         chooseMusic = new Button(), updateSetup = new Button();
     readonly CheckBox directOutput = new CheckBox(), shuffleMusic = new CheckBox(), subfolders = new CheckBox();
     readonly ProgressBar progress = new ProgressBar();
-    readonly LinkLabel legal = new LinkLabel();
+    readonly LinkLabel legal = new LinkLabel(), viseHelp = new LinkLabel();
     readonly System.Windows.Forms.Timer refresh = new System.Windows.Forms.Timer();
     readonly CancellationTokenSource lifetime = new CancellationTokenSource();
     CancellationTokenSource updateDownload;
@@ -184,7 +189,12 @@ sealed class Setup : Form
     string T(string english) {
         Dictionary<string, string> messages;
         string text;
-        return Translations.TryGetValue(locale, out messages) && messages.TryGetValue(english, out text) ? text : english;
+        if (!Translations.TryGetValue(locale, out messages) || !messages.TryGetValue(english, out text)) text = english;
+        if (!english.Contains("Jaxe")) return text;
+        if (english.Contains("jaxe.exe") || english.Contains("bin folder") || english.Contains("not detected") || english.StartsWith("Choose your"))
+            return T("Launcher directory") + "  (VODKA / Jaxe / LARP / VISE)";
+        var host = layout == null || String.IsNullOrEmpty(layout.launcher) ? "VODKA / Jaxe / LARP / VISE" : layout.launcher;
+        return text.Replace("Jaxe / LARP", "Jaxe").Replace("Jaxe/LARP", "Jaxe").Replace("Jaxe", host);
     }
 
     public Setup(string handoffRoot = null, string handoffLanguage = null)
@@ -352,8 +362,22 @@ sealed class Setup : Form
         gameRow.Controls.Add(game, 0, 0);
         gameRow.Controls.Add(browseGame, 1, 0);
         Add(body, gameRow, 43);
-        Add(body, Caption(state, "", 10, Muted), 29);
-        Add(body, Row(install, update, uninstall), 45);
+        var loaderRow = Table(2);
+        loaderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        loaderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        loaderRow.Controls.Add(Caption(state, "", 10, Muted), 0, 0);
+        viseHelp.AutoSize = true;
+        viseHelp.Anchor = AnchorStyles.Right;
+        viseHelp.LinkColor = Green;
+        viseHelp.LinkClicked += (sender, e) => {
+            try { Process.Start(new ProcessStartInfo((string)viseHelp.Tag) {UseShellExecute = true}); }
+            catch (Exception error) { ShowError(error); }
+        };
+        loaderRow.Controls.Add(viseHelp, 1, 0);
+        Add(body, loaderRow, 29);
+        Style(installBridge, true);
+        installBridge.Click += async (sender, e) => await Operate("install-bridge");
+        Add(body, Row(install, update, uninstall, installBridge), 45);
 
         Add(body, Caption(sourceTitle, "", 11, Foreground), 27);
         Add(body, Row(useSpotify, useLocal, chooseMusic, openMusic), 45);
@@ -467,8 +491,8 @@ sealed class Setup : Form
             language.Enabled = mixer.Enabled = !busy;
         game.Enabled = browseGame.Enabled = !busy && (layout == null || !layout.installed);
         bool ready = !busy && layout != null;
-        install.Enabled = ready && !layout.installed;
-        update.Enabled = ready && layout.installed;
+        install.Enabled = ready && !layout.installed && layout.dependency != "manual";
+        update.Enabled = ready && layout.installed && layout.dependency != "manual";
         uninstall.Enabled = ready && layout.installed;
         openMusic.Enabled = chooseMusic.Enabled = ready && layout.installed;
         bool local = layout != null && Same(layout.source, "Local");
@@ -492,13 +516,35 @@ sealed class Setup : Form
             button.ForeColor = button.Enabled ? Background : Muted;
             button.FlatAppearance.BorderColor = button.Enabled ? Green : Border;
         }
+        viseHelp.Visible = layout != null && layout.needsVise;
+        viseHelp.Enabled = ready;
+        installBridge.Visible = layout != null && layout.dependency == "bridge";
+        installBridge.Enabled = ready && layout.missingBridge;
+        installBridge.Text = locale == "pt" ? "Instalar ViceHook" : "Install ViceHook";
         if (layout == null) {
             state.Text = T("Select the folder that contains Jaxe or its bin folder.");
             state.ForeColor = Muted;
             return;
         }
+        if (layout.needsVise) {
+            string version = "";
+            try {
+                var manifest = Path.Combine(Path.GetDirectoryName(layout.mods), "vise-bundle.json");
+                var info = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(manifest));
+                var candidate = info != null && info.ContainsKey("version") ? info["version"] as string : null;
+                if (candidate != null && Regex.IsMatch(candidate, @"^[0-9]+\.[0-9]+\.[0-9]+$")) version = candidate;
+            } catch (IOException) {} catch (UnauthorizedAccessException) {} catch (ArgumentException) {} catch (InvalidOperationException) {}
+            viseHelp.Tag = "https://github.com/letilav0/VISE/releases" + (version == "" ? "" : "/tag/v" + version);
+            viseHelp.Text = "VISE " + version + " - Windows Runner Bundle";
+            state.ForeColor = Warning;
+            if (layout.dependency == "bridge" || layout.dependency == "bundle") {
+                var component = layout.dependency == "bridge" ? "ViceHook" : "VISE 1.2.1 + ViceHook";
+                state.Text = layout.launcher + " - " + component + (locale == "pt" ? " será instalado automaticamente" : " will be installed automatically");
+            } else state.Text = layout.missingBridge ? layout.launcher + " - VISE found, ViceHook.dll missing" : "VISE + ViceHook.dll required (" + layout.launcher + ")";
+            return;
+        }
         state.ForeColor = Green;
-        var folder = Same(layout.mods, Path.Combine(layout.root, "bin", "mods")) ? Path.Combine("bin", "mods") : "mods";
+        var folder = layout.mods.Substring(layout.root.TrimEnd(Path.DirectorySeparatorChar).Length + 1);
         state.Text = folder + "   ·   " +
             (layout.viceHook ? T("ViceHook found")
                              : T("ViceHook will be installed")) +
@@ -624,21 +670,33 @@ sealed class Setup : Form
 
     static string FindRoot(string input)
     {
-        if (String.IsNullOrWhiteSpace(input) || !Directory.Exists(input)) return null;
+        if (String.IsNullOrWhiteSpace(input)) return null;
+        input = Environment.ExpandEnvironmentVariables(input.Trim().Trim('"'));
+        if (File.Exists(input)) {
+            var name = Path.GetFileName(input);
+            if (!RunnerCatalog.Accepts(input) && !Same(name, "vodka-launcher.exe") && !Same(name, "tequila-launcher.exe") &&
+                !Same(name,"vodka-continued-launcher.exe") && !Same(name,"tequila-launcher-x64.exe") &&
+                !Same(name,"vise_kelvaroq_hook.dll") && !RunnerCatalog.HookRunner(name)) return null;
+            input = Path.GetDirectoryName(Path.GetFullPath(input));
+        }
+        if (!Directory.Exists(input)) return null;
         var folder = new DirectoryInfo(input);
-        if (Same(folder.Name, "mods") && folder.Parent != null) folder = folder.Parent;
+        if ((Same(folder.Name, "mods") || Same(folder.Name, "plugins")) && folder.Parent != null) folder = folder.Parent;
+        var hook = Path.Combine(folder.FullName, "VISE-Hook");
+        if (RunnerCatalog.IsHook(hook)) return hook;
+        if (RunnerCatalog.IsHook(folder.FullName)) return folder.FullName;
         if (Same(folder.Name, "bin") && folder.Parent != null &&
             HasHost(folder.FullName))
             folder = folder.Parent;
         if (HasHost(folder.FullName) || HasHost(Path.Combine(folder.FullName, "bin"))) return folder.FullName;
+        var nested = RunnerCatalog.Nested(folder.FullName).Where(HasHost).Take(2).ToArray();
+        if (nested.Length == 1) return Same(Path.GetFileName(nested[0]), "bin") ? Path.GetDirectoryName(nested[0]) : nested[0];
+        if (nested.Length > 1) return null;
         var runtime = Path.Combine(folder.FullName, "runtime");
         return File.Exists(Path.Combine(runtime, "bin", "larp.exe")) ? runtime : null;
     }
 
-    static bool HasHost(string directory)
-    {
-        return new[]{"jaxe.exe", "larp.exe", "vodka.exe"}.Any(name => File.Exists(Path.Combine(directory, name)));
-    }
+    static bool HasHost(string directory) { return RunnerCatalog.Suspect(directory) || RunnerCatalog.In(directory).Any(); }
 
     static void ReadRegisteredRoots(List<string> candidates)
     {
@@ -651,7 +709,7 @@ sealed class Setup : Form
                             if (entry == null) continue;
                             var title = entry.GetValue("DisplayName") as string;
                             if (Same(title, "Jaxe") || Same(title, "LARP") ||
-                                (title != null && (title.StartsWith("LarpCity", StringComparison.OrdinalIgnoreCase) ||
+                                (title != null && (title.StartsWith("Tequila", StringComparison.OrdinalIgnoreCase) || title.StartsWith("VODKA", StringComparison.OrdinalIgnoreCase) || title.StartsWith("LarpCity", StringComparison.OrdinalIgnoreCase) ||
                                                    title.StartsWith("Jaxe", StringComparison.OrdinalIgnoreCase))))
                                 candidates.Add(entry.GetValue("InstallLocation") as string);
                         }
@@ -659,10 +717,12 @@ sealed class Setup : Form
             } catch (System.Security.SecurityException) {} catch (UnauthorizedAccessException) {}
     }
 
-    static string[] FindInstallations()
+    string[] FindInstallations()
     {
         var candidates = new List<string>();
-        foreach (var procName in new[]{"jaxe", "larp", "vodka", "vodka-launcher"})
+        var configured = engine.Run("detect", "--json", null, null);
+        candidates.AddRange(new JavaScriptSerializer().Deserialize<string[]>(configured));
+        foreach (var procName in new[]{"suspect-native", "darner", "jaxe", "larp", "vodka", "vodka-znver5", "vodka-launcher", "vodka-continued", "vodka-continued-launcher", "Anachronic", "tequila", "tequila-launcher", "jaxe-rx6000"})
             foreach (var process in Process.GetProcessesByName(procName))
                 using (process) {
                     try { candidates.Add(Path.GetDirectoryName(process.MainModule.FileName)); }
@@ -690,7 +750,8 @@ sealed class Setup : Form
         foreach (var place in places.Where(Directory.Exists))
             try {
                 candidates.AddRange(Directory.EnumerateDirectories(place, "Jaxe*").Take(40));
-                candidates.AddRange(Directory.EnumerateDirectories(place, "jaxe*").Take(40));
+                candidates.AddRange(Directory.EnumerateDirectories(place, "Tequila*").Take(40));
+                candidates.AddRange(Directory.EnumerateDirectories(place, "Nerr*").Take(40));
                 candidates.AddRange(Directory.EnumerateDirectories(place, "Larp*").Take(40));
                 candidates.AddRange(Directory.EnumerateDirectories(place, "Vodka*").Take(40));
             }
@@ -707,7 +768,8 @@ sealed class Setup : Form
             if (found.Length == 1) SetRoot(found[0]);
             else if (found.Length > 1) {
                 string chosen = ChooseInstallation(found);
-                if (chosen != null) SetRoot(chosen);
+                if (chosen == null) return;
+                SetRoot(chosen);
             } else {
                 status.Text = T("Jaxe was not detected. Select its folder using Browse.");
                 return;
@@ -723,14 +785,16 @@ sealed class Setup : Form
                 ClientSize = new Size(620, 200), BackColor = Background, ForeColor = Foreground, Font = Font,
                 MinimizeBox = false, MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog }) {
             var list = new ListBox {Dock = DockStyle.Fill, BackColor = Card, ForeColor = Foreground};
-            list.Items.AddRange(found);
+            list.HorizontalScrollbar = true;
+            foreach (var dir in found)
+                list.Items.Add((File.Exists(Path.Combine(dir,"darner.exe")) ? "Darner  -  " : "") + dir);
             list.SelectedIndex = 0;
             var accept = new Button {Text = T("Select"), DialogResult = DialogResult.OK, Dock = DockStyle.Bottom};
             Style(accept, true);
             dialog.Controls.Add(list);
             dialog.Controls.Add(accept);
             dialog.AcceptButton = accept;
-            return dialog.ShowDialog(this) == DialogResult.OK ? list.SelectedItem as string : null;
+            return dialog.ShowDialog(this) == DialogResult.OK ? found[list.SelectedIndex] : null;
         }
     }
 
@@ -771,7 +835,7 @@ sealed class Setup : Form
         if (busy) return;
         var selected = FindRoot(root.Text.Trim());
         if (selected == null) {
-            if (showInvalid) ShowError(new InvalidOperationException("Jaxe/LARP executable was not found."));
+            if (showInvalid) ShowError(new InvalidOperationException("Launcher executable missing. Use Detect or select the actual runner folder. A launcher or setup alone is insufficient."));
             return;
         }
         Begin(T("Checking the installation…"));
@@ -783,14 +847,15 @@ sealed class Setup : Form
     async Task LoadLayout(bool report = true)
     {
         string selected = FindRoot(root.Text.Trim());
-        if (selected == null) throw new InvalidOperationException("Jaxe/LARP executable was not found.");
+        if (selected == null) throw new InvalidOperationException("Launcher executable missing. Use Detect or select the actual runner folder. A launcher or setup alone is insufficient.");
         string result = await Task.Run(() => engine.Run("status", selected, null, stage => {}));
         layout = new JavaScriptSerializer().Deserialize<Layout>(result);
         changing = true;
         root.Text = layout.root;
         if (layout.installed || !manualGame) game.Text = layout.game ?? "";
         changing = false;
-        if (report) status.Text = !layout.modsEnabled && layout.installed ? T("Enable Mods in Jaxe to load the radio.") : layout.viceHook
+        if (report) status.Text = layout.dependency == "bridge" || layout.dependency == "bundle"
+            ? (locale == "pt" ? "Instale ou atualize a rádio. O Setup inclui as dependências ausentes." : "Install or update the radio to include missing dependencies automatically.") : layout.needsVise ? "Install VISE beside the runner, then run Detect." : !layout.modsEnabled && layout.installed ? T("Enable Mods in Jaxe to load the radio.") : layout.viceHook
             ? T("Installation detected.")
             : T("ViceHook will be installed");
     }
@@ -806,7 +871,8 @@ sealed class Setup : Form
             confirm.Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         string selected = layout.root;
         string option = action == "install" ? game.Text.Trim() : argument;
-        Begin(T("Preparing…"));
+        Begin((action == "install" || action == "update") && layout.needsVise
+            ? (locale == "pt" ? "Verificando e instalando dependências…" : "Verifying and installing dependencies…") : T("Preparing…"));
         bool previewStarted = action == "verify-audio";
         if (action == "audio" || previewStarted) lastPreview = null;
         try {
@@ -820,6 +886,9 @@ sealed class Setup : Form
             details.Text = result;
             await LoadLayout(false);
             switch (action) {
+                case "install-bridge":
+                    status.Text = locale == "pt" ? "ViceHook instalado. Agora instale ou atualize a rádio." : "ViceHook installed. You can now install or update the radio.";
+                    break;
                 case "install": status.Text = T("Installed. Open Jaxe and tune to Spotify Radio."); break;
                 case "update": status.Text = T("Updated / Repaired. Your configuration was preserved."); break;
                 case "uninstall": status.Text = T("Uninstalled. Original game resources were restored."); break;
@@ -968,6 +1037,7 @@ sealed class Setup : Form
         else if (message.Contains("output") || message.Contains("Audio route")) status.Text = T("Spotify output could not be verified. Check the mixer and try again.");
         else if (message.Contains("Unsupported") || message.Contains("Original backup") || message.Contains("resource"))
             status.Text = T("The game resources or backups did not pass verification. See details.");
+        else if (message.Contains("VISE required")) status.Text = "Install VISE beside the runner, then run Detect.";
         else if (message.Contains("ViceHook.dll")) status.Text = T("ViceHook is missing from the selected mods folder.");
         else if (message.Contains("executable")) status.Text = T("Select the Jaxe root containing jaxe.exe or bin\\jaxe.exe.");
         else if (message.Contains("game folder") || message.Contains("game-dir.txt")) status.Text = T("Select the GTA VI game folder and try again.");
@@ -1011,12 +1081,32 @@ sealed class Setup : Form
             var mods = Path.Combine(bin, "mods");
             Directory.CreateDirectory(mods);
             try {
+                foreach (var candidate in RunnerCatalog.Examples()) {
+                    var sample = Path.Combine(bin, candidate);
+                    File.WriteAllText(sample, "");
+                    try {
+                        if (!Same(FindRoot(sample), path)) return 25;
+                    } finally { File.Delete(sample); }
+                }
+                var launcher = Path.Combine(path, "vodka-launcher.exe");
+                File.WriteAllText(launcher, "");
+                if (FindRoot(launcher) != null) return 20;
+                foreach (var name in new[]{"vodka.exe", "vodka-znver5.exe", "vodka-custom.exe", "vodka-continued.exe", "tequila.exe"}) {
+                    var exe = Path.Combine(path, name);
+                    File.WriteAllText(exe, "");
+                    if (!Same(FindRoot(launcher), path) || !Same(FindRoot("\"" + exe + "\""), path)) return 21;
+                    var vodka = new JavaScriptSerializer().Deserialize<Layout>(driver.Run("status", path, null, stage => {}));
+                    if (vodka.launcher != (name == "tequila.exe" ? "Tequila" : name == "vodka-continued.exe" ? "VODKA Continued" : "VODKA") || !Same(vodka.mods, Path.Combine(path, "mods"))) return 22;
+                    File.Delete(exe);
+                }
+                File.Delete(launcher);
                 File.WriteAllText(Path.Combine(bin, "jaxe.exe"), "");
                 File.WriteAllText(Path.Combine(mods, "ViceHook.dll"), "");
                 if (!Same(FindRoot(mods), path) || !Same(FindRoot(bin), path)) return 11;
                 var result = new JavaScriptSerializer().Deserialize<Layout>(driver.Run("status", path, null, stage => {}));
                 if (!Same(result.root, path) || !Same(result.mods, mods) || result.installed || !result.viceHook) return 12;
             } finally {
+                foreach (var name in new[]{"vodka-launcher.exe", "vodka.exe", "vodka-znver5.exe", "vodka-custom.exe", "vodka-continued.exe", "tequila.exe"}) File.Delete(Path.Combine(path, name));
                 File.Delete(Path.Combine(mods, "ViceHook.dll"));
                 File.Delete(Path.Combine(bin, "jaxe.exe"));
                 Directory.Delete(mods);

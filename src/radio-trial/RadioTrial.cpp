@@ -509,8 +509,10 @@ std::wstring radioDirectory() {
     // Some ASI loaders execute a temporary copy of the plugin.
     auto host = moduleDirectory();
     while (!host.empty()) {
-        const auto folder = host + L"mods\\";
-        if (hasSettings(folder) && exists(folder + L"zSpotifyRadioTrial.asi")) return folder;
+        for (const auto* subdir : {L"plugins\\", L"mods\\"}) {
+            const auto folder = host + subdir;
+            if (hasSettings(folder) && exists(folder + L"zSpotifyRadioTrial.asi")) return folder;
+        }
         if (host.size() < 5 || _wcsicmp(host.c_str() + host.size() - 5, L"\\bin\\")) break;
         host.resize(host.size() - 4);
     }

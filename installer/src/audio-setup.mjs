@@ -125,6 +125,6 @@ export function collectDiagnostics(packageRoot, root, mods, journal) {
         viceHook: viceLogs[0].modified >= launchTime ? readLog(viceLogs[0].file, true) : '',
         loader: readLog(loaderPath, true),
         installed: fs.existsSync(journal),
-        viceHookPresent: fs.existsSync(path.join(mods, 'ViceHook.dll')),
+        viceHookPresent: fs.existsSync(path.join(path.basename(mods) === 'plugins' ? path.dirname(mods) : mods, 'ViceHook.dll')),
     });
 }

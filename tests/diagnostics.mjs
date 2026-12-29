@@ -4,7 +4,7 @@ import { diagnosticReport } from '../installer/src/audio-setup.mjs';
 const report = (startup, viceHook = '') => diagnosticReport({
     startup, viceHook, snapshot: '', spatial: '', metadata: '', loader: '',
 }).bridge;
-const attach = '[12 535] 1.9.5 attach: resident sibling ViceHook.dll\n';
+const attach = '[12 535] 1.9.6 attach: resident sibling ViceHook.dll\n';
 const ok = attach + 'trial entered\n[RadioTrial] Replaced WKTT at runtime\nsource processes started';
 assert.equal(report(ok).stationRegistered, true);
 assert.equal(report(ok).sourceStarted, true);

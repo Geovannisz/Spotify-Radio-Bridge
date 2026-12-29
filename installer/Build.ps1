@@ -19,7 +19,9 @@ $engineDir = Join-Path $payload 'engine'
 $null = New-Item -ItemType Directory -Path "$engineDir/mods","$engineDir/assets","$engineDir/tools","$PSScriptRoot/dist" -Force
 
 try {
+    Copy-Item -LiteralPath "$PSScriptRoot/third-party/VISE" -Destination "$engineDir/VISE" -Recurse
     Copy-Item -LiteralPath $Node -Destination "$payload/node.exe"
+    Copy-Item -LiteralPath "$RepoRoot/Instalar-JaxeSpotifyRadio.bat" -Destination "$payload/Instalar-JaxeSpotifyRadio.bat"
     Copy-Item -LiteralPath "$RepoRoot/SpotifyRadio.cmd" -Destination "$payload/SpotifyRadio.cmd"
     Copy-Item -LiteralPath "$RepoRoot/README.md" -Destination "$payload/README.md"
     if (Test-Path -LiteralPath "$PSScriptRoot/third-party/NODE-LICENSE.txt") {
@@ -28,7 +30,7 @@ try {
         Set-Content -LiteralPath "$payload/NODE-LICENSE.txt" -Value "Node.js MIT License"
     }
 
-    foreach ($f in 'Install.mjs', 'LICENSE', 'README.txt') {
+    foreach ($f in 'RunnerPatterns.txt', 'Install.mjs', 'LICENSE', 'README.txt') {
         if (Test-Path -LiteralPath (Join-Path $RepoRoot $f)) {
             Copy-Item -LiteralPath (Join-Path $RepoRoot $f) -Destination "$engineDir/$f"
         }
@@ -79,7 +81,7 @@ try {
     $updater = (Resolve-Path -LiteralPath "$PSScriptRoot/src/ReleaseUpdater.cs").Path
     $manifest = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Setup.manifest").Path
     $locales = (Resolve-Path -LiteralPath "$PSScriptRoot/src/Locales.json").Path
-    & $csc /nologo /warnaserror /optimize+ /target:winexe /platform:x64 /codepage:65001 "/out:$exe" "/win32manifest:$manifest" "/resource:$zip,SpotifyRadio.Payload" "/resource:$locales,SpotifyRadio.Locales" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll $source $updater
+    & $csc /nologo /warnaserror /optimize+ /target:winexe /platform:x64 /codepage:65001 "/out:$exe" "/win32manifest:$manifest" "/resource:$zip,SpotifyRadio.Payload" "/resource:$locales,SpotifyRadio.Locales" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll "/resource:$RepoRoot\RunnerPatterns.txt,Radio.Runners" "$RepoRoot\src\radio-trial\RunnerCatalog.cs" $source $updater
     if ($LASTEXITCODE -ne 0) { throw 'Could not compile the GUI.' }
 
     $temp = Join-Path $TestTempRoot ('sr-' + [Guid]::NewGuid().ToString('N').Substring(0,12))

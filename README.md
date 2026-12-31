@@ -2,12 +2,12 @@
 
 Play Spotify Desktop, your own music files, or imported YouTube and Plex playlists through the WKTT radio slot on supported Windows launchers. Use the same station in a vehicle, on a supported personal receiver, or on a portable radio you pick up or find in the world.
 
-**[Download v1.9.6](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.6)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
+**[Download v1.9.7](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/tag/v1.9.7)** · [Quick setup](#install-or-update) · [Choose your music](#choose-your-music) · [Playback controls](#playback-controls) · [Troubleshooting](#troubleshooting)
 
 | Download | Use it for |
 | --- | --- |
-| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.6/SpotifyRadioBridgeSetup-v1.9.6.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
-| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.6/SpotifyRadioBridgeCLI-v1.9.6.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
+| [Windows installer](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.7/SpotifyRadioBridgeSetup-v1.9.7.exe) | Install, update, switch between Spotify and Local Radio, set up audio, or export diagnostics. |
+| [Command Prompt ZIP](https://github.com/Geovannisz/Spotify-Radio-Bridge/releases/download/v1.9.7/SpotifyRadioBridgeCLI-v1.9.7.zip) | Install from CMD, import playlists, or prepare the official VISE installer. |
 
 ## Jaxe community mod
 
@@ -30,7 +30,7 @@ Use **Detect** in Setup or run `SpotifyRadio.cmd detect`. VODKA and Tequila can 
 ## Install or update
 
 1. Close the game and its launcher. Wait for the radio helpers to exit.
-2. Run **SpotifyRadioBridgeSetup-v1.9.6.exe**. Setup opens in English. Choose another language from the upper-right menu.
+2. Run **SpotifyRadioBridgeSetup-v1.9.7.exe**. Setup opens in English. Choose another language from the upper-right menu.
 3. Review the directories detected by setup. Use **Browse** if either path is missing or points to a different installation.
 
    | Setup field | Directory to select |
@@ -109,11 +109,11 @@ Run the import again to refresh the library. With the game and launcher closed, 
 | Ctrl+Shift+Left / Right | Previous or next track |
 | Ctrl+Shift+Page Down / Page Up | Seek back or forward 10 seconds |
 | Ctrl+Shift+Down / Up | Adjust the mod's output level |
-| Ctrl+Shift+I | Show the current track and position |
+| Ctrl+Shift+I | Show the current track and position when notifications are enabled |
 | Ctrl+Shift+J | Toggle shuffle for file-based sources |
 | Ctrl+Shift+K | Toggle the file-based radio clock |
 
-Automatic track notifications are off by default. Press **Ctrl+Shift+I** to see the current track, or set `TrackNotifications=1` under `[UI]` in `SpotifyRadio.ini` to turn the automatic overlay back on.
+In-game pop-ups are off by default, including after an upgrade. The radio wheel still displays station and track information. To restore control feedback and **Ctrl+Shift+I**, set `Notifications=1` under `[UI]` in `SpotifyRadio.ini` and restart the game. Set `StationNotifications` and `TrackNotifications` individually to 1 or 0 for automatic pop-ups.
 
 ### XInput controller shortcuts
 
@@ -203,7 +203,7 @@ Close the game, wait for the helpers, and choose **Uninstall**. Setup keeps your
 
 Install Visual Studio 2022 Build Tools with Desktop C++ x64, a Windows SDK with `Windows.winmd`, .NET Framework 4.x, and Node.js x64. Run `build-all.cmd`. The EXE and CLI ZIP are written to `installer\dist`. The build checks the desktop bridge, playback panel, audio DSP and installer languages. [Installer verification](installer/README.md) exercises installation against disposable copies of the game resources.
 
-The release includes `SHA256SUMS-v1.9.6.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.6.exe` in PowerShell, or point the command at the CLI ZIP.
+The release includes `SHA256SUMS-v1.9.7.txt`. Compare it against `Get-FileHash -Algorithm SHA256 -LiteralPath .\SpotifyRadioBridgeSetup-v1.9.7.exe` in PowerShell, or point the command at the CLI ZIP.
 
 ## Credits and license
 

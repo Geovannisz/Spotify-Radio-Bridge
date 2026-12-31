@@ -10,7 +10,7 @@ import { reencodeChunk } from './tools/reencode-chunk.mjs';
 import { importMusic } from './tools/import-music.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
-const version = '1.9.6';
+const version = '1.9.7';
 const legacyPlugin = 'SpotifyRadioTrial.dll';
 const plugin = 'zSpotifyRadioTrial.dll';
 const asiPlugin = 'zSpotifyRadioTrial.asi';

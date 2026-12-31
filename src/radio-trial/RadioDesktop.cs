@@ -219,6 +219,7 @@ internal static class RadioDesktop {
             nextAction = now + 750;
             var session = CurrentSpotify(manager);
             if (session == null) {
+                if (deadline - now > 22000) nextAction = now + 200;
                 if (!launchChecked) {
                     launchChecked = true;
                     try { if (StartSpotify()) Note("Started Spotify Desktop for the selected station."); }
@@ -303,11 +304,15 @@ internal static class RadioDesktop {
 
     static void WatchGamePause(MemoryMappedViewAccessor view, MemoryMappedViewAccessor spatial, ManualResetEvent stop, int pid) {
         try {
-            using(var input=new PlaybackInput(pid)) WatchPlayback(view,spatial,stop,input);
+            EventWaitHandle wake = null;
+            try { EventWaitHandle.TryOpenExisting(@"Local\SpotifyRadioStationWake-"+pid, out wake); }
+            catch (UnauthorizedAccessException) { Note("Station wake unavailable, using polling."); }
+            using(wake)
+            using(var input=new PlaybackInput(pid)) WatchPlayback(view,spatial,stop,input,wake);
         } catch(Exception e) { Note("Spotify pause control unavailable: "+e.GetBaseException().Message); }
     }
 
-    static void WatchPlayback(MemoryMappedViewAccessor view, MemoryMappedViewAccessor spatial, ManualResetEvent stop, PlaybackInput input) {
+    static void WatchPlayback(MemoryMappedViewAccessor view, MemoryMappedViewAccessor spatial, ManualResetEvent stop, PlaybackInput input, EventWaitHandle wake) {
         var request=GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask();
         if(!request.Wait(4000)) { Note("Spotify pause control initialization timed out.");return; }
         var manager=request.Result;
@@ -318,7 +323,10 @@ internal static class RadioDesktop {
         ulong nextPause=0, pauseStatusDeadline=0, nextResume=0;
         var autoplay = new StationPlayback(spatial);
         try {
-            while(!stop.WaitOne(100)) {
+            var signals = wake == null ? new WaitHandle[]{stop} : new WaitHandle[]{stop,wake};
+            int interval = 0;
+            while(WaitHandle.WaitAny(signals, interval) != 0) {
+                interval = 100;
                 int gameState=view.ReadInt32(28);
                 if(gameState!=lastGameState) {
                     Note(gameState==2 ? "Game pause/map opened." :
@@ -467,7 +475,7 @@ internal static class RadioDesktop {
                     manager.CurrentSessionChanged+=currentChanged;
                     var signals=new WaitHandle[]{stop,changed};
                     while((wake=WaitHandle.WaitAny(signals,2000))!=0) {
-                        if(wake!=WaitHandle.WaitTimeout&&stop.WaitOne(150))break;
+                        if(wake!=WaitHandle.WaitTimeout&&stop.WaitOne(50))break;
                         try {
                             int sessions=Interlocked.Exchange(ref sessionEvents,0);
                             int media=Interlocked.Exchange(ref mediaEvents,0);
@@ -583,6 +591,17 @@ internal static class RadioDesktop {
     }
 
     static int SelfTest() {
+        using (var stopTest = new ManualResetEvent(false))
+        using (var stationTest = new EventWaitHandle(false, EventResetMode.AutoReset,
+                @"Local\SpotifyRadioStationWake-" + Process.GetCurrentProcess().Id))
+        using (var receiver = EventWaitHandle.OpenExisting(@"Local\SpotifyRadioStationWake-" + Process.GetCurrentProcess().Id)) {
+            var handles = new WaitHandle[]{stopTest, receiver};
+            stationTest.Set();
+            if (WaitHandle.WaitAny(handles, 100) != 1 || receiver.WaitOne(0)) return 31;
+            stopTest.Set();
+            stationTest.Set();
+            if (WaitHandle.WaitAny(handles, 100) != 0) return 32;
+        }
         if(!ShouldPause(2,0,true) || ShouldPause(1,0,false) ||
            !ShouldPause(1,DirectTransport,false) || ShouldPause(1,DirectTransport,true))return 16;
         string root = Path.GetFullPath("Test Jaxe");

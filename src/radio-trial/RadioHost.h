@@ -28,7 +28,12 @@ static decltype(&imported::nativeInit) nativeInit = &imported::nativeInit;
 static decltype(&imported::nativePush64) nativePush64 = &imported::nativePush64;
 static decltype(&imported::nativeCall) nativeCall = &imported::nativeCall;
 static decltype(&imported::logLine) hostLog = &imported::logLine;
-static decltype(&imported::showNotification) showNotification = &imported::showNotification;
+static decltype(&imported::showNotification) hostNotification = &imported::showNotification;
+static bool notificationsEnabled = false;
+
+static void showNotification(const char* text) {
+    if (notificationsEnabled) hostNotification(text);
+}
 
 static std::wstring startupPath;
 static void startupLog(const char* message) {
@@ -62,10 +67,10 @@ static bool selectHost(HMODULE self) {
     startupPath = dir + L"SpotifyRadioStartup.log";
     const auto host = GetModuleHandleW((dir + L"ViceHook.dll").c_str());
     if (!host) {
-        startupLog("1.9.6 attach: using loader imports");
+        startupLog("1.9.7 attach: using loader imports");
         return true;
     }
-    startupLog("1.9.6 attach: resident sibling ViceHook.dll");
+    startupLog("1.9.7 attach: resident sibling ViceHook.dll");
     return bindApi(host, scriptRegister, "scriptRegister") &&
            bindApi(host, scriptWait, "scriptWait") &&
            bindApi(host, getGameVersion, "getGameVersion") &&
@@ -75,5 +80,5 @@ static bool selectHost(HMODULE self) {
            bindApi(host, nativePush64, "nativePush64") &&
            bindApi(host, nativeCall, "nativeCall") &&
            bindApi(host, hostLog, "logLine") &&
-           bindApi(host, showNotification, "showNotification");
+           bindApi(host, hostNotification, "showNotification");
 }

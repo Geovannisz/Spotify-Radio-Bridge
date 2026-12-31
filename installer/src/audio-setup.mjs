@@ -51,7 +51,7 @@ export function diagnosticReport({snapshot, spatial, metadata, viceHook, startup
             spotifyOnConfirmedOutput: route ? route[4] === '1' : null,
             spotifyOnOtherOutput: route ? route[5] === '1' : null,
             runtimeActive: spatial.includes('Spatial Spotify active: verified alternate source'),
-            runtimeDirect: spatial.includes('Direct Spotify playback:'),
+            runtimeDirect: spatial.lastIndexOf('Direct Spotify playback:') > spatial.lastIndexOf('Spatial Spotify playback:'),
             runtimeUnverifiedOutput: spatial.includes('no verified silent output'),
             runtimeWaitingForSpotify: spatial.includes('Waiting for an exclusive Spotify session'),
             routeAbortCount: matches(spatial, /\[diag\] route_abort /g),

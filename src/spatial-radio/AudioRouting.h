@@ -136,7 +136,14 @@ public:
         return state;
     }
 
-    bool redirect(DWORD pid, const std::wstring& sink, bool alreadyOnSink = false) {
+    static unsigned rolesToChange(const std::array<std::wstring, 2>& current, const std::wstring& target) {
+        unsigned roles = 0;
+        for (int role = eConsole; role <= eMultimedia; ++role)
+            if (_wcsicmp(current[role].c_str(), target.c_str())) roles |= 1u << role;
+        return roles;
+    }
+
+    bool redirect(DWORD pid, const std::wstring& sink) {
         if (!pid || pid == 0xffffffff || sink.empty() || recoveryInvalid_) return false;
         const auto image = spotifyImage(pid);
         if (image.empty()) return false;
@@ -150,18 +157,15 @@ public:
         for (int role = eConsole; role <= eMultimedia; ++role) {
             if (!get(pid, static_cast<ERole>(role), current[role])) return false;
         }
-        for (int role = eConsole; role <= eMultimedia; ++role) {
-            const bool persistedSink = !_wcsicmp(current[role].c_str(), target_.c_str());
-            // An existing Windows override to the isolated sink has no audible route to restore.
-            original_[role] = persistedSink ? L"" : current[role];
-            if (!alreadyOnSink || persistedSink) changed_ |= 1u << role;
-        }
-        if (changed_ && !saveRecovery()) {
+        // A preassigned cable belongs to the user.
+        original_ = current;
+        changed_ = rolesToChange(current, target_);
+        if (!changed_) return true;
+        if (!saveRecovery()) {
             changed_ = 0;
             DeleteFileW(journal_.c_str());
             return false;
         }
-        if (alreadyOnSink) return true;
         for (int role = eMultimedia; role >= eConsole; --role) {
             if (_wcsicmp(current[role].c_str(), target_.c_str()) &&
                 !set(pid, static_cast<ERole>(role), target_)) {
@@ -225,6 +229,7 @@ private:
                WritePrivateProfileStringW(section, L"Target", target_.c_str(), journal_.c_str()) &&
                WritePrivateProfileStringW(section, L"Console", original_[eConsole].c_str(), journal_.c_str()) &&
                WritePrivateProfileStringW(section, L"Multimedia", original_[eMultimedia].c_str(), journal_.c_str()) &&
+               WritePrivateProfileStringW(section, L"OwnedRoles", L"1", journal_.c_str()) &&
                WritePrivateProfileStringW(section, L"Roles", std::to_wstring(changed_).c_str(), journal_.c_str());
         WritePrivateProfileStringW(nullptr, nullptr, nullptr, journal_.c_str());
         return written;
@@ -245,6 +250,14 @@ private:
         if (image_.empty() || target_.empty() || !roles || roles > 3) {
             recoveryInvalid_ = true;
             std::printf("Spotify route recovery data is incomplete. Automatic routing is disabled.\n");
+            return;
+        }
+        // Older helpers could journal the user's confirmed VAC as a temporary override.
+        if (allowUnmuted_ && !manualSink_.empty() &&
+            !_wcsicmp(target_.c_str(), (LR"(\\?\SWD#MMDEVAPI#)" + manualSink_ + L"#{e6327cad-dcec-4949-ae8a-991e976a79d2}").c_str()) &&
+            !GetPrivateProfileIntW(section, L"OwnedRoles", 0, journal_.c_str())) {
+            DeleteFileW(journal_.c_str());
+            std::printf("Preserved confirmed Spotify output from legacy recovery.\n");
             return;
         }
         changed_ = roles;

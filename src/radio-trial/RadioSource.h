@@ -34,6 +34,10 @@ inline std::wstring sourceStopName(DWORD pid) {
     return L"Local\\JaxeRadioSourceStop-" + std::to_wstring(pid);
 }
 
+inline std::wstring routeWakeName(DWORD pid) {
+    return L"Local\\SpotifyRadioRouteWake-" + std::to_wstring(pid);
+}
+
 inline DWORD waitPlayback(HANDLE game, HANDLE stop, DWORD timeout) {
     if (!game) return WAIT_FAILED;
     if (!stop) return WaitForSingleObject(game, timeout);

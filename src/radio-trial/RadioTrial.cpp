@@ -331,11 +331,19 @@ public:
         stop(CreateEventW(nullptr, TRUE, FALSE, sourceStopName(GetCurrentProcessId()).c_str())) {}
     ~SourceProcesses() {
         if (stop) { SetEvent(stop); CloseHandle(stop); }
+        if (stationWake) CloseHandle(stationWake);
+        if (routeWake) CloseHandle(routeWake);
         if (audio) CloseHandle(audio);
         if (metadata) CloseHandle(metadata);
     }
     SourceProcesses(const SourceProcesses&) = delete;
     SourceProcesses& operator=(const SourceProcesses&) = delete;
+
+    void notifyStation(LONG before, LONG after) const {
+        if (source != RadioSource::Spotify || before == after) return;
+        if (stationWake) SetEvent(stationWake);
+        if (routeWake && (after & 3) == 3) SetEvent(routeWake);
+    }
 
     bool update(RadioSource requested, PlaybackControls& controls, DesktopBridge& desktop, SpatialBridge& spatial) {
         if (!stop) return false;
@@ -410,6 +418,9 @@ private:
 
     std::wstring directory;
     HANDLE stop = nullptr, audio = nullptr, metadata = nullptr;
+    HANDLE stationWake = CreateEventW(nullptr, FALSE, FALSE,
+        (L"Local\\SpotifyRadioStationWake-" + std::to_wstring(GetCurrentProcessId())).c_str());
+    HANDLE routeWake = CreateEventW(nullptr, FALSE, FALSE, routeWakeName(GetCurrentProcessId()).c_str());
     RadioSource source = RadioSource::Spotify;
     bool stopping = false, attempted = false;
 };
@@ -542,8 +553,10 @@ void trial() {
     }
     const auto startupSource = sourceFromName(source);
     const bool entryDiagnostics = GetPrivateProfileIntW(L"Diagnostics", L"VehicleEntry", 0, settings.c_str()) != 0;
-    const bool stationNotices = GetPrivateProfileIntW(L"UI", L"StationNotifications", 1, settings.c_str()) != 0;
-    const bool trackNotices = GetPrivateProfileIntW(L"UI", L"TrackNotifications", 0, settings.c_str()) != 0;
+    // Old INIs shipped with StationNotifications=1. Require an explicit opt-in on upgrades too.
+    notificationsEnabled = GetPrivateProfileIntW(L"UI", L"Notifications", 0, settings.c_str()) == 1;
+    const bool stationNotices = notificationsEnabled && GetPrivateProfileIntW(L"UI", L"StationNotifications", 0, settings.c_str()) != 0;
+    const bool trackNotices = notificationsEnabled && GetPrivateProfileIntW(L"UI", L"TrackNotifications", 0, settings.c_str()) != 0;
     metadata_preview::stationLabel = stationLabel(startupSource);
     vehicle_position::Emitter emitter;
     vehicle_position::PortableEmitter portableEmitter;
@@ -787,8 +800,9 @@ void trial() {
             metadata_preview::queueTrackChange(*bridge, playerListening);
             // The desktop helper starts playback only when the local receiver is tuned and audible.
             const LONG stationState = (audible ? 1 : 0) | (playerListening ? 2 : 0);
-            InterlockedExchange(&bridge->active, stationState);
+            const LONG previousStation = InterlockedExchange(&bridge->active, stationState);
             InterlockedExchange64(&bridge->tick, static_cast<LONG64>(GetTickCount64()));
+            processes.notifyStation(previousStation, stationState);
             if (audible && trackNotices) showNowPlaying(*bridge, label, displayedSequence);
             else if (!selected) displayedSequence = 0;
         }

@@ -216,6 +216,12 @@ struct RouteAttempt {
     bool sinkCaptures = false;
     ULONGLONG requestedAt = 0;
     bool direct = false;
+    ULONGLONG retryAt = 0;
+
+    static bool canResume(const AudioRouting::Endpoints& state) {
+        return state.sessionsComplete && !state.output.empty() && !state.sink.empty() &&
+               state.output != state.sink && state.targetProcess && !state.otherProcess;
+    }
 };
 
 int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game, int& previousStatus,
@@ -224,13 +230,18 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
         if (!routing.restore()) return 3;
         InterlockedExchange(&spatial->transport, static_cast<LONG>(SpotifyTransport::Direct));
         attempt.direct = true;
+        attempt.requestedAt = 0;
+        attempt.retryAt = GetTickCount64() + 3000;
         std::printf("Direct Spotify playback: %s. Windows handles playback; the radio controls pause and resume.\n", reason);
         return 3;
     };
+    if (attempt.direct && GetTickCount64() < attempt.retryAt) return 3;
     ComPtr<IMMDeviceEnumerator> devices;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&devices)))) return direct("Windows audio could not be inspected");
+                                IID_PPV_ARGS(&devices)))) return attempt.direct ? 3 : direct("Windows audio could not be inspected");
     const auto endpoints = routing.inspect(*devices.Get());
+    // Observe only after fallback so a manual switch cannot trigger another redirect.
+    if (attempt.direct && !RouteAttempt::canResume(endpoints)) return 3;
     if (!endpoints.sessionsComplete) {
         if (previousStatus != 4) std::printf("Audio endpoint sessions could not be verified (%08lx).\n",
                                             endpoints.scanError);
@@ -267,8 +278,8 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
         return 3;
     }
     const DWORD spotify = endpoints.targetProcess;
-    if (!routing.redirect(spotify, endpoints.sink, true))
-        std::printf("The isolated stream can be captured, but its Windows routing could not be journaled.\n");
+    if (attempt.direct) std::printf("Spatial Spotify playback: isolated session detected again.\n");
+    attempt.direct = false;
     attempt.requestedAt = 0;
     previousStatus = 0;
     InterlockedExchange(&spatial->transport, static_cast<LONG>(SpotifyTransport::Spatial));
@@ -605,6 +616,21 @@ int main(int argc, char** argv) {
     if (redirected != 0) return 1;
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc == 2 && std::string_view(argv[1]) == "--self-test-spatial") {
+        AudioRouting::Endpoints sample{};
+        sample.sink = L"VAC";
+        sample.output = L"Speakers";
+        sample.sessionsComplete = true;
+        sample.targetProcess = 42;
+        if (!RouteAttempt::canResume(sample)) return 1;
+        sample.otherProcess = 7;
+        if (RouteAttempt::canResume(sample)) return 1;
+        sample.otherProcess = 0;
+        sample.sessionsComplete = false;
+        if (RouteAttempt::canResume(sample)) return 1;
+        if (AudioRouting::rolesToChange({L"VAC", L"vac"}, L"VAC") != 0 ||
+            AudioRouting::rolesToChange({L"", L"VAC"}, L"VAC") != 1 ||
+            AudioRouting::rolesToChange({L"VAC", L""}, L"VAC") != 2 ||
+            AudioRouting::rolesToChange({L"", L"speakers"}, L"VAC") != 3) return 1;
         const bool verified = checkSpatialProcessor();
         std::printf("Spatial DSP: stereo, distance, peak limit, fade and Spotify leveling: %s\n", verified ? "PASS" : "FAIL");
         return verified ? 0 : 1;
@@ -673,16 +699,28 @@ int main(int argc, char** argv) {
         GetPrivateProfileStringW(L"AudioRouting", L"Playback", L"Auto", playback, ARRAYSIZE(playback), ini.c_str());
         const bool preferDirect = _wcsicmp(playback, L"Direct") == 0;
         int previousStatus = 0;
+        std::unique_ptr<void, HandleCloser> routeWake(OpenEventW(SYNCHRONIZE, FALSE, routeWakeName(pid).c_str()));
         RouteAttempt attempt;
+        ULONGLONG fastUntil = GetTickCount64() + 2500;
         while (waitPlayback(game, sourceStop.get(), 0) == WAIT_TIMEOUT) {
             if (!attempt.direct && preferDirect && routing.restore()) {
                 InterlockedExchange(&spatial->transport, static_cast<LONG>(SpotifyTransport::Direct));
                 attempt.direct = true;
                 std::printf("Direct Spotify playback: selected in Spotify Radio setup.\n");
             }
-            if (!attempt.direct && !preferDirect)
+            if (!preferDirect)
                 checkSpotifyRoute(routing, spatial, game, previousStatus, attempt, controls.get(), sourceStop.get());
-            if (waitPlayback(game, sourceStop.get(), 1500) != WAIT_TIMEOUT) break;
+            // Brief fast discovery after tuning. Keep idle scans and the capture loop unchanged.
+            const auto now = GetTickCount64();
+            const DWORD delay = !preferDirect && (now < fastUntil || attempt.requestedAt) ? 200 : 1500;
+            if (preferDirect || !routeWake || !sourceStop) {
+                if (waitPlayback(game, sourceStop.get(), delay) != WAIT_TIMEOUT) break;
+            } else {
+                HANDLE signals[]{game, sourceStop.get(), routeWake.get()};
+                const DWORD wakeResult = WaitForMultipleObjects(3, signals, FALSE, delay);
+                if (wakeResult == WAIT_OBJECT_0 + 2) fastUntil = GetTickCount64() + 2500;
+                else if (wakeResult != WAIT_TIMEOUT) break;
+            }
         }
         if (routing.hasPendingRestore()) {
             // Pause playback started by the station while the output is still isolated.
